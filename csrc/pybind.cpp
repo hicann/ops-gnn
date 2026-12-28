@@ -48,6 +48,7 @@
 #include "coo_get_data_and_indices/op_host/coo_get_data_and_indices.h"
 #include "coo_has_duplicate/op_host/coo_has_duplicate.h"
 #include "coo_is_nonzero/op_host/coo_is_nonzero.h"
+#include "coo_is_sorted/op_host/coo_is_sorted.h"
 #include "csr_row_wise_sampling/op_host/csr_row_wise_sampling.h"
 #include "csr_row_wise_sampling_biased/op_host/csr_row_wise_sampling_biased.h"
 #include "csr_row_wise_topk/op_host/csr_row_wise_topk.h"
@@ -688,6 +689,14 @@ void BindCooIsNonzero(py::module_& m)
           "Return 1 for each COO (row, col) query that exists, 0 otherwise on NPU");
 }
 
+// COO edge-list sortedness flags (backs dgl.utils.is_sorted_srcdst on NPU).
+void BindCooIsSorted(py::module_& m)
+{
+    m.def("coo_is_sorted", &opsgnn::coo_is_sorted, py::arg("row"), py::arg("col"),
+          "Return (row_sorted, col_sorted) flags for a COO edge list on NPU",
+          py::call_guard<py::gil_scoped_release>());
+}
+
 void BindCsrOps(py::module_& m)
 {
     m.def("gather_csr", &opsgnn::gather_csr, py::arg("src"), py::arg("indptr"),
@@ -795,6 +804,7 @@ void BindArch22(py::module_& m)
     BindCooGetData(m);
     BindCooGetDataAndIndices(m);
     BindCooIsNonzero(m);
+    BindCooIsSorted(m);
     BindSample(m);
     BindSubgraph(m);
     BindSampleAdj(m);

@@ -1574,6 +1574,64 @@ flags = ops_gnn.coo_is_nonzero(row, col, rows, cols)
 
 ---
 
+### coo_is_sorted — COO Edge-List Sortedness Check
+
+**Supported products:**
+
+- <term>Ascend 950PR&950DT products</term>: Not supported
+- <term>Atlas A3 products</term>: Supported
+- <term>Atlas A2 products</term>: Supported
+
+**Function signature:**
+
+```python
+def coo_is_sorted(
+    row: Tensor,
+    col: Tensor,
+) -> Tuple[bool, bool]:
+```
+
+**Parameters:**
+
+| Parameter | Type | I/O | Description |
+|-----------|------|-----|-------------|
+| row | Tensor | Input | 1-D NPU int32/int64 COO source-node ids of length E |
+| col | Tensor | Input | 1-D NPU int32/int64 COO destination-node ids of length E, same dtype/device as `row` |
+
+**Returns:**
+
+A Python tuple `(row_sorted, col_sorted)` of `bool`:
+
+- `row_sorted`: `True` when `row` is non-decreasing
+- `col_sorted`: `True` when `row` is non-decreasing **and** `col` is non-decreasing inside every equal-`row` run; always `False` when `row_sorted` is `False`
+
+**Description:**
+
+Aligns with the adjacent-pair semantics of DGL `aten::COOIsSorted` and backs `dgl.utils.is_sorted_srcdst`. Edge lists of length 0 or 1 are trivially sorted and return `(True, True)`. Node ids are only compared for ordering, never range-checked.
+
+**Notes:**
+
+- The operator returns host `bool`s, so the call synchronizes the device flag read before returning; it is not fully asynchronous.
+- Each block owns a private 64-byte flag slot and writes it through UB staging + `DataCopyPad`, so adjacent blocks never share a scalar-written cache line.
+- Edge lists are scanned in chunks of 1023 adjacent pairs staged into UB via `DataCopyPad`, avoiding per-pair scalar GM loads; work partitioning uses the actual launched core count (`GetBlockNum`).
+- Only int32/int64 are supported and `row`/`col` must agree; non-contiguous inputs are accepted.
+- The host chooses `blocks = min(ceil((E - 1) / 1024), E - 1)`, capped by the platform AIV core count.
+- Only A2/A3 (arch22) is provided; arch35 is not supported yet.
+
+**Example:**
+
+```python
+import torch
+import ops_gnn
+
+row = torch.tensor([0, 0, 1], device='npu')
+col = torch.tensor([2, 1, 0], device='npu')
+row_sorted, col_sorted = ops_gnn.coo_is_sorted(row, col)
+# (True, False)
+```
+
+---
+
 ### index_sort — Stable Index Sort
 
 **Product support:**

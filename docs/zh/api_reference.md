@@ -1489,6 +1489,64 @@ flags = ops_gnn.coo_is_nonzero(row, col, rows, cols)
 
 ---
 
+### coo_is_sorted — COO 边表有序性判断
+
+**产品支持情况：**
+
+- <term>Ascend 950PR&950DT系列产品</term>：不支持
+- <term>Atlas A3系列产品</term>：支持
+- <term>Atlas A2系列产品</term>：支持
+
+**函数签名：**
+
+```python
+def coo_is_sorted(
+    row: Tensor,
+    col: Tensor,
+) -> Tuple[bool, bool]:
+```
+
+**参数说明：**
+
+| 参数 | 类型 | 输入/输出 | 说明 |
+|------|------|------|------|
+| row | Tensor | 输入 | 1-D NPU int32/int64 COO 源节点 id，长度 E |
+| col | Tensor | 输入 | 1-D NPU int32/int64 COO 目标节点 id，长度 E，dtype/device 与 `row` 一致 |
+
+**返回值说明：**
+
+返回 Python 元组 `(row_sorted, col_sorted)`，两个元素均为 `bool`：
+
+- `row_sorted`：`row` 非降序时为 `True`
+- `col_sorted`：`row` 非降序且每个相同 `row` 段内 `col` 非降序时为 `True`；`row_sorted` 为 `False` 时必为 `False`
+
+**功能说明：**
+
+对齐 DGL `aten::COOIsSorted` 的逐相邻对语义，供 `dgl.utils.is_sorted_srcdst` 使用。长度为 0 或 1 的边表按平凡有序处理，直接返回 `(True, True)`。节点 id 只做大小比较，不做值域校验。
+
+**注意事项：**
+
+- 算子返回 Host `bool`，因此调用包含设备同步（读取每 block 私有 flag 并归约），并非纯异步。
+- 每个 block 拥有独立的 64 字节 flag 槽，经 UB 暂存 + `DataCopyPad` 写回，避免跨核标量 GM 写共享 cache line。
+- 边表按 1023 个相邻对分块，经 `DataCopyPad` 批量读入 UB 后比较，避免逐对标量 GM 读；分块按实际启动核数（`GetBlockNum`）切分。
+- `row`/`col` dtype 仅支持 int32/int64 且必须一致；支持非连续输入。
+- Host 按 `blocks = min(ceil((E - 1) / 1024), E - 1)` 选择并行度，并封顶到平台 AIV 核数。
+- 仅 A2/A3（arch22）提供，arch35 暂不支持。
+
+**使用示例：**
+
+```python
+import torch
+import ops_gnn
+
+row = torch.tensor([0, 0, 1], device='npu')
+col = torch.tensor([2, 1, 0], device='npu')
+row_sorted, col_sorted = ops_gnn.coo_is_sorted(row, col)
+# (True, False)
+```
+
+---
+
 ### index_sort — 稳定索引排序
 
 **产品支持情况：**
