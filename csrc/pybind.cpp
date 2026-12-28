@@ -54,6 +54,7 @@
 #include "csr_row_wise_per_etype_sampling_uniform/op_host/csr_row_wise_per_etype_sampling_uniform.h"
 #include "csr_row_wise_sampling_uniform_fused/op_host/csr_row_wise_sampling_uniform_fused.h"
 #include "neighbor_sampler/op_host/neighbor_sampler.h"
+#include "k_hop_subgraph/op_host/k_hop_subgraph.h"
 #include "csr_transpose/op_host/csr_transpose.h"
 #include "csrmm/op_host/csrmm.h"
 #include "csr_slice_rows/op_host/csr_slice_rows.h"
@@ -534,6 +535,33 @@ void BindNeighborSampler(py::module_& m)
           "Multi-hop homogeneous neighbor sampling on Ascend NPU");
 }
 
+std::string KHopSubgraphFlowFromCode(int64_t flow)
+{
+    TORCH_CHECK(flow == 0 || flow == 1, "k_hop_subgraph: flow code must be 0 or 1");
+    return flow == 0 ? "source_to_target" : "target_to_source";
+}
+
+void BindKHopSubgraph(py::module_& m)
+{
+    m.def("k_hop_subgraph",
+          [](const torch::Tensor& node_idx, const torch::Tensor& edge_index,
+             int64_t num_hops, bool relabel_nodes, int64_t num_nodes,
+             int64_t flow, bool directed) {
+              opsgnn::KHopSubgraphOptions options;
+              options.num_hops = num_hops;
+              options.relabel_nodes = relabel_nodes;
+              options.num_nodes = num_nodes;
+              options.flow = KHopSubgraphFlowFromCode(flow);
+              options.directed = directed;
+              return opsgnn::KHopSubgraph(node_idx, edge_index, options);
+          },
+          py::arg("node_idx"), py::arg("edge_index"), py::arg("num_hops"),
+          py::arg("relabel_nodes") = false, py::arg("num_nodes") = -1,
+          py::arg("flow") = 0, py::arg("directed") = false,
+          "Extract the k-hop induced subgraph around seed nodes on Ascend NPU",
+          py::call_guard<py::gil_scoped_release>());
+}
+
 void BindArch22SpmmFamily(py::module_& m)
 {
     m.def("sddmm_csr", &opsgnn::SddmmCsrForward, py::arg("indptr"), py::arg("indices"),
@@ -758,6 +786,7 @@ void BindArch22(py::module_& m)
           py::call_guard<py::gil_scoped_release>());
     BindArch22Sampling(m);
     BindNeighborSampler(m);
+    BindKHopSubgraph(m);
     BindArch22SpmmFamily(m);
     BindSpmmCsrHetero(m);
     BindSamplingFamily(m);

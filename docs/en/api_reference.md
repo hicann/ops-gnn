@@ -4617,6 +4617,70 @@ fill, FP64 tiny positives and large finite weights), node/edge temporal sampling
 edge cases and invalid inputs, and `benchmark_neighbor_sampler.py` provides a
 latency benchmark.
 
+### k_hop_subgraph — PyG k-Hop Subgraph
+
+```python
+def k_hop_subgraph(
+    node_idx: Union[int, List[int], Tuple[int, ...], Tensor],
+    num_hops: int,
+    edge_index: Tensor,
+    relabel_nodes: bool = False,
+    num_nodes: Optional[int] = None,
+    flow: str = "source_to_target",
+    directed: bool = False,
+) -> Tuple[Tensor, Tensor, Tensor, Tensor]:
+```
+
+Native Ascend A2/A3 (arch22 / `dav-2201`) counterpart of
+`torch_geometric.utils.k_hop_subgraph`, returning
+`(subset, edge_index, mapping, edge_mask)`.
+
+- `edge_index`: `[2, E]` int32/int64 COO edge list on NPU; non-contiguous inputs
+  are made contiguous. `node_idx` accepts an int, list/tuple, or 1-D integer
+  tensor (CPU tensors are moved to `edge_index`'s device and dtype).
+- `num_hops` must be non-negative. `num_nodes` is optional (inferred from the
+  largest edge endpoint + 1, or from seed ids when there are no edges); every
+  edge endpoint and seed must lie in `[0, num_nodes)`.
+- `flow="source_to_target"` (default) walks incoming edges to the center:
+  center is `edge_index[1]`, neighbor is `edge_index[0]`. `target_to_source`
+  walks outgoing edges (center `edge_index[0]`, neighbor `edge_index[1]`).
+- `directed=True` keeps edges visited during the hop walk; `directed=False`
+  returns the induced edge mask over the final subset. With `num_hops=0` these
+  become an empty mask or the induced edges among seeds respectively.
+- `subset` is the ascending unique node list (same dtype/device as
+  `edge_index`); output `edge_index` preserves original edge order and is
+  relabeled to subset positions when `relabel_nodes=True`; `mapping` maps each
+  input `node_idx` entry (preserving duplicates) to its subset position;
+  `edge_mask` is a bool tensor of length `E`.
+- Supports duplicate/empty seeds, empty graphs, self loops, parallel edges
+  (input order preserved) and non-default NPU streams. Invalid dtype/device/
+  rank, negative `num_hops`/`num_nodes`, invalid `flow`, out-of-range endpoints
+  or seeds raise explicit errors.
+- Only an `arch22` single-AIV native kernel is provided. The host allocates
+  outputs, launches the kernel on the current NPU stream, synchronizes once to
+  read `(subset_size, kept_edges)`, and narrows exact outputs.
+
+```python
+import torch
+import ops_gnn
+
+edge_index = torch.tensor([[0, 1, 2, 3, 4, 5],
+                           [2, 2, 4, 4, 6, 6]], device="npu")
+subset, edge_index, mapping, edge_mask = ops_gnn.k_hop_subgraph(
+    6, 2, edge_index, relabel_nodes=True)
+# subset      -> [2, 3, 4, 5, 6]
+# edge_index  -> [[0, 1, 2, 3], [2, 2, 4, 4]]
+# mapping     -> [4]
+# edge_mask   -> [False, False, True, True, True, True]
+```
+
+Tests live in `test/k_hop_subgraph/arch22/`: `golden.py` is the independent CPU
+reference and invariant checker; `test_k_hop_subgraph.py` covers the PyG
+examples, int32/int64, flow/directed/relabel combinations, 0–3 hops, empty
+graphs/seeds, parallel edges, duplicate seeds, non-contiguous inputs,
+non-default streams and invalid inputs; `benchmark_k_hop_subgraph.py` provides
+a latency benchmark.
+
 ### Running Tests
 
 ```sh

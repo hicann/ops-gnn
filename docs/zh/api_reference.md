@@ -4163,6 +4163,58 @@ row, col_out, node, edge_id, nodes_per_hop, edges_per_hop = \
 
 测试位于 `test/neighbor_sampler/arch22/`：`golden.py` 提供 Python 参考实现与语义不变量检查，`test_neighbor_sampler.py` 覆盖 int32/int64、多跳、无放回/有放回、`csc`、`disjoint`、权重（含零权重补足、FP64 极小正权重与有限大权重）、节点/边时间采样、边界与非法输入，`benchmark_neighbor_sampler.py` 提供延迟基准。
 
+### k_hop_subgraph — PyG k 跳子图
+
+```python
+def k_hop_subgraph(
+    node_idx: Union[int, List[int], Tuple[int, ...], Tensor],
+    num_hops: int,
+    edge_index: Tensor,
+    relabel_nodes: bool = False,
+    num_nodes: Optional[int] = None,
+    flow: str = "source_to_target",
+    directed: bool = False,
+) -> Tuple[Tensor, Tensor, Tensor, Tensor]:
+```
+
+对齐 `torch_geometric.utils.k_hop_subgraph`，在 Ascend A2/A3（arch22 / `dav-2201`）上以原生 Ascend C 内核完成
+k 跳子图遍历与边过滤，返回 `(subset, edge_index, mapping, edge_mask)`。
+
+- `edge_index`：同一 NPU 上的 `[2, E]` int32/int64 COO 边表；非连续输入自动转连续。`node_idx` 支持 int、
+  list/tuple 或一维整数 Tensor（CPU Tensor 会移到 `edge_index` 设备并转为相同 dtype）。
+- `num_hops` 为非负整数；`num_nodes` 可省略（按最大边端点 + 1 推断，无边时按 seed 推断）或显式给出，
+  所有边端点与 seed 必须位于 `[0, num_nodes)`。
+- `flow="source_to_target"`（默认，消息传递方向）沿指向中心节点的入边扩展，中心为 `edge_index[1]`、
+  邻居为 `edge_index[0]`；`flow="target_to_source"` 反向扩展（中心 `edge_index[0]`、邻居 `edge_index[1]`）。
+- `directed=True` 时 `edge_mask` 为逐跳遍历过程中保留下来的边；`directed=False` 时 `edge_mask` 为最终
+  `subset` 上的诱导子图边掩码（两端均在子图内）。`num_hops=0` 时分别得到空边掩码或 seed 自身诱导边掩码。
+- `subset` 为升序排列的唯一节点 ID（dtype/device 与 `edge_index` 一致）；`edge_index` 输出保持原边顺序，
+  `relabel_nodes=True` 时端点重编号为在 `subset` 中的位置；`mapping` 为每个输入 `node_idx` 到 `subset`
+  位置的映射（保留重复 seed）；`edge_mask` 为长度 `E` 的 bool 张量。
+- 支持重复 seed、空 seed、空边图、自环、平行边（保持输入顺序）与非默认 NPU stream。
+  非法 dtype/设备/维度、负 `num_hops`/`num_nodes`、非法 `flow`、越界端点或 seed 等显式报错。
+- 仅提供 `arch22` 原生单 AIV 内核；Host 计算并分配输出缓冲，内核在当前 NPU stream 上完成遍历后，
+  Host 同步一次读回 `(subset_size, kept_edges)` 并裁剪出精确输出长度。
+
+```python
+import torch
+import ops_gnn
+
+edge_index = torch.tensor([[0, 1, 2, 3, 4, 5],
+                           [2, 2, 4, 4, 6, 6]], device="npu")
+subset, edge_index, mapping, edge_mask = ops_gnn.k_hop_subgraph(
+    6, 2, edge_index, relabel_nodes=True)
+# subset      -> [2, 3, 4, 5, 6]
+# edge_index  -> [[0, 1, 2, 3], [2, 2, 4, 4]]
+# mapping     -> [4]
+# edge_mask   -> [False, False, True, True, True, True]
+```
+
+测试位于 `test/k_hop_subgraph/arch22/`：`golden.py` 为独立 CPU 参考与不变量检查，
+`test_k_hop_subgraph.py` 覆盖 PyG 官方示例、int32/int64、flow/directed/relabel 组合、0~3 跳、
+空图/空 seed/平行边/重复 seed/非连续输入、非默认 stream 与非法输入，`benchmark_k_hop_subgraph.py`
+提供延迟基准。
+
 ### 运行测试
 
 ```sh
