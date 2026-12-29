@@ -1444,6 +1444,68 @@ print(edge_map.cpu())      # tensor([0, 2, 2, 0, 3, 1])
 
 ---
 
+### csr_is_sorted — CSR 行内有序性检查
+
+**产品支持情况：**
+
+- <term>Ascend 950PR&950DT系列产品</term>：支持（arch35 原生 SIMT 内核）
+- <term>Atlas A3系列产品</term>：不支持
+- <term>Atlas A2系列产品</term>：不支持
+
+**函数签名：**
+
+```python
+def csr_is_sorted(indptr: Tensor, indices: Tensor) -> bool:
+```
+
+**参数说明：**
+
+| 参数 | 类型 | 输入/输出 | 说明 |
+|------|------|------|------|
+| indptr | Tensor | 输入 | 长度为 `num_rows + 1` 的 1-D int32/int64 行指针，位于 NPU；必须从 0 开始、单调不减，且末项等于 `indices.numel()` |
+| indices | Tensor | 输入 | 1-D int32/int64 列号，与 `indptr` 同 dtype、同设备 |
+
+**返回值说明**：
+
+返回 Python `bool`：所有行的列号均非降序时为 `True`，否则为 `False`。重复列（相等）视为有序；空行、空图、`nnz <= 1` 均返回 `True`。
+
+**功能说明**：
+
+对齐 DGL `aten::CSRIsSorted`：对每一行 `[indptr[r], indptr[r+1])` 检查列号是否非降序。只比较相邻列号，不检查列号上界；`num_cols`、`data` 和 `sorted` 标志均不参与。
+
+**注意事项**：
+
+- 仅支持 Ascend 950（arch35）；A2/A3 不支持。
+- 仅 int32/int64 索引，`indptr` 与 `indices` 必须同 dtype、同 NPU 设备；`num_rows` 与 `nnz` 均不超过 `INT32_MAX`。
+- Host 对 CSR 元数据做严格校验：`indptr` 首项为 0、末项等于 `indices.numel()`、单调不减；不满足时抛 `RuntimeError`。该校验会从设备读回一次汇总值并同步，且发生在空图或单边短路之前。
+- 列号只参与比较，不做范围校验（接口没有 `num_cols` 参数）。
+- 返回 host `bool`，因此每次调用会从设备读回结论并同步；使用当前 NPU stream。
+- 不修改输入；非连续输入由 Host 拷贝为临时连续缓冲。不提供 autograd。
+- 行表小且平均度数很高时按边并行（二分查找行号），否则按行并行；结果只取决于输入。
+
+**使用示例**：
+
+```python
+import torch
+import ops_gnn
+
+indptr = torch.tensor([0, 3, 5, 5], dtype=torch.int64, device="npu")
+indices = torch.tensor([0, 1, 1, 2, 3], dtype=torch.int64, device="npu")
+print(ops_gnn.csr_is_sorted(indptr, indices))  # True
+
+bad = torch.tensor([0, 2, 1, 2, 3], dtype=torch.int64, device="npu")
+print(ops_gnn.csr_is_sorted(indptr, bad))      # False
+```
+
+**测试**：功能与性能测试位于 `test/csr_is_sorted/arch35/`（`golden.py`、`test_csr_is_sorted.py`、`benchmark_csr_is_sorted.py`）。运行：
+
+```bash
+python -m pytest test/csr_is_sorted/arch35 -v
+NPU_DEVICE_ID=0 python test/csr_is_sorted/arch35/benchmark_csr_is_sorted.py
+```
+
+---
+
 ### coo_to_csr — COO 边表转 CSR
 
 **产品支持情况：**

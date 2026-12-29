@@ -235,6 +235,7 @@ else:
     from .csr_transpose import csr_transpose
     from .csr_to_coo import csr_to_coo
     from .csr_to_simple import csr_to_simple
+    from .csr_is_sorted import csr_is_sorted
     from .fps import fps
     from .bspmm import bspmm
     from .spmm import spmm
@@ -291,6 +292,7 @@ else:
         'csr_transpose',
         'csr_to_coo',
         'csr_to_simple',
+        'csr_is_sorted',
         'fps',
         'graclus_cluster',
         'gather_coo',

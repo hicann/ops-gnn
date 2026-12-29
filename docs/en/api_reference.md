@@ -1536,6 +1536,68 @@ print(edge_map.cpu())      # tensor([0, 2, 2, 0, 3, 1])
 
 ---
 
+### csr_is_sorted — CSR Row Sortedness Check
+
+**Product support:**
+
+- <term>Ascend 950PR&950DT series</term>: supported (native arch35 SIMT kernel)
+- <term>Atlas A3 series</term>: not supported
+- <term>Atlas A2 series</term>: not supported
+
+**Signature:**
+
+```python
+def csr_is_sorted(indptr: Tensor, indices: Tensor) -> bool:
+```
+
+**Arguments:**
+
+| Argument | Type | In/Out | Description |
+|------|------|------|------|
+| indptr | Tensor | in | 1-D int32/int64 row pointer of length `num_rows + 1` on the NPU; must start at 0, be non-decreasing and end at `indices.numel()` |
+| indices | Tensor | in | 1-D int32/int64 column ids with the same dtype and device as `indptr` |
+
+**Returns**:
+
+A Python `bool`: `True` when every row has non-decreasing column ids, `False` otherwise. Equal (duplicate) columns count as sorted; empty rows, an empty graph and `nnz <= 1` return `True`.
+
+**Description**:
+
+Aligned with DGL `aten::CSRIsSorted`: every row range `[indptr[r], indptr[r+1])` is checked for non-decreasing column ids. Only adjacent column ids are compared; column ids are not range-checked, and `num_cols`, `data` and the `sorted` flag are not used.
+
+**Notes:**
+
+- Ascend 950 (arch35) only; A2/A3 are not supported.
+- int32/int64 indices only; `indptr` and `indices` must share one dtype and NPU device, and `num_rows` and `nnz` must not exceed `INT32_MAX`.
+- The host validates the CSR metadata strictly: `indptr` must start at 0, be non-decreasing and end at `indices.numel()`; otherwise it raises `RuntimeError`. This validation reads one summary back from the device and synchronizes, and runs before the empty-graph or single-entry short circuit.
+- Column ids are only compared, not range-checked (the API has no `num_cols` argument).
+- The result is a host `bool`, so every call reads the verdict back from the device and synchronizes; the current NPU stream is used.
+- Inputs are not modified; non-contiguous inputs are copied into temporary contiguous buffers by the host. There is no autograd support.
+- A small row table with a very high average degree runs edge-parallel (binary search for the row id); otherwise the work is row-parallel. The result depends only on the input.
+
+**Example:**
+
+```python
+import torch
+import ops_gnn
+
+indptr = torch.tensor([0, 3, 5, 5], dtype=torch.int64, device="npu")
+indices = torch.tensor([0, 1, 1, 2, 3], dtype=torch.int64, device="npu")
+print(ops_gnn.csr_is_sorted(indptr, indices))  # True
+
+bad = torch.tensor([0, 2, 1, 2, 3], dtype=torch.int64, device="npu")
+print(ops_gnn.csr_is_sorted(indptr, bad))      # False
+```
+
+**Tests**: functional and performance tests live in `test/csr_is_sorted/arch35/` (`golden.py`, `test_csr_is_sorted.py`, `benchmark_csr_is_sorted.py`). Run:
+
+```bash
+python -m pytest test/csr_is_sorted/arch35 -v
+NPU_DEVICE_ID=0 python test/csr_is_sorted/arch35/benchmark_csr_is_sorted.py
+```
+
+---
+
 ### coo_to_csr — COO Edge List to CSR
 
 **Product support:**
