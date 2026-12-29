@@ -80,6 +80,7 @@
 #include "gather_coo/op_host/gather_coo.h"
 #include "grid_cluster/op_host/grid_cluster.h"
 #include "csr_to_coo/op_host/csr_to_coo.h"
+#include "csr_to_simple/op_host/csr_to_simple.h"
 #include "random_walk/op_host/random_walk.h"
 #include "segment_max_csr/op_host/segment_max_csr.h"
 #include "radius/op_host/radius.h"
@@ -910,6 +911,14 @@ void BindCsrToCoo(py::module_& m)
           py::call_guard<py::gil_scoped_release>());
 }
 
+void BindCsrToSimple(py::module_& m)
+{
+    m.def("csr_to_simple", &opsgnn::CsrToSimple, py::arg("indptr"), py::arg("indices"),
+          py::arg("data") = py::none(), py::arg("is_sorted") = false,
+          "Deduplicate CSR rows and return (indptr, indices, count, edge_map) on Ascend 950",
+          py::call_guard<py::gil_scoped_release>());
+}
+
 void BindArch35(py::module_& m)
 {
     m.attr("npu_arch") = "dav-3510";
@@ -917,6 +926,7 @@ void BindArch35(py::module_& m)
     BindCsrGetDataAndIndices(m);
     BindCsrGetRowData(m);
     BindCsrToCoo(m);
+    BindCsrToSimple(m);
     BindSegmentLogSumExp(m);
     m.def("grid_cluster", &opsgnn::grid_cluster_npu,
           py::arg("pos"), py::arg("size"), py::arg("start") = py::none(),

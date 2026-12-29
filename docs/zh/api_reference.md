@@ -1361,6 +1361,89 @@ print(col)    # tensor([0, 1, 0], device='npu:0')
 
 ---
 
+### csr_to_simple — CSR 行内去重
+
+**产品支持情况：**
+
+- <term>Ascend 950PR&950DT系列产品</term>：支持（arch35 SIMT 内核；未排序行由 NPU 排序）
+- <term>Atlas A3系列产品</term>：不支持
+- <term>Atlas A2系列产品</term>：不支持
+
+**函数签名：**
+
+```python
+def csr_to_simple(
+    indptr: Tensor,
+    indices: Tensor,
+    data: Optional[Tensor] = None,
+    is_sorted: bool = False,
+) -> Tuple[Tensor, Tensor, Tensor, Tensor]:
+```
+
+**参数说明：**
+
+| 参数 | 类型 | 输入/输出 | 说明 |
+|------|------|------|------|
+| indptr | Tensor | 输入 | 长度 `num_rows + 1` 的 1-D int32/int64 行指针，位于 NPU；须从 0 开始、单调不减、末项等于 `indices.numel()` |
+| indices | Tensor | 输入 | 1-D int32/int64 列号，与 `indptr` 同 dtype、同设备；列号须在 `[0, INT32_MAX)` 内 |
+| data | Optional[Tensor] | 输入 | 可选 1-D int32/int64 原始边号，与 `indices` 同 dtype、同设备、同长度；其值必须是 `[0, E)` 的排列。缺省时边号等于存储位置 |
+| is_sorted | bool | 输入 | `True` 表示每一行已按列升序，算子不再排序或检查；`False`（默认）时先在 NPU 上对每行按列排序再去重 |
+
+**返回值说明**：
+
+返回 `(out_indptr, out_indices, count, edge_map)`，均为与 `indices`
+同 dtype、同 NPU 设备的 1-D 张量：
+
+- `out_indptr` 长度 `num_rows + 1`；
+- `out_indices`、`count` 长度 `U`（去重后的边数），`out_indices` 每行升序；
+- `count[u]` 是输出边 `u` 的重复数；
+- `edge_map` 长度 `E`，按**原始边号**索引，值是原始边对应的新边号；无
+  `data` 时原始边号就是存储位置。
+
+**功能说明**：
+
+对齐 DGL `aten::CSRToSimple`：
+
+- 同一行内相同列索引合并为一条边，`count` 记录该新边的重复数，`edge_map`
+  给出原始边号到新边号的映射；
+- `is_sorted=False` 时对每行（连同 `data`/原始位置）按列升序排序；行顺序保持不变；
+- 空矩阵（`num_rows == 0` 或 `E == 0`）在完成输入校验后返回全零 `out_indptr`
+  与空数组；
+- 不返回 CSR 的 `data` 数组，也不跟踪 DGL `CSRMatrix.sorted` 标志；输出恒为行内升序。
+
+**注意事项：**
+
+- 仅支持 Ascend 950（arch35）；A2/A3 不支持。
+- 仅 int32/int64；`indptr`、`indices`、`data` 必须同 dtype、同 NPU 设备。
+- Host 严格校验：`indptr` 首项为 0、末项等于 `indices.numel()`、单调不减；列号非负且小于
+  `INT32_MAX`；`num_rows`、`nnz`、`U` 均不超过 `INT32_MAX`；`data` 必须为 `[0, E)` 的排列。
+- `data` 置换通过设备哨兵校验：非法（重复、缺失或越界）会抛出 `RuntimeError`，不会返回不完整映射。
+- 输出长度 `U` 在设备侧扫描后读回，因此调用会同步；`data` 校验也会同步。
+  未排序路径在 NPU 上排序（不复用 DGL CPU 排序，也不使用 CPU 回退），因此不需要
+  DGL 的 `DGL_CSR_TO_SIMPLE_MAX_CPU_SORT_NNZ` 阈值。
+- 不提供 autograd；不支持 `data.requires_grad=True`。
+- 不迁移 `COOToSimple`、`dgl.to_simple` 的图级流程或边特征聚合。
+
+**使用示例**：
+
+```python
+import torch
+import ops_gnn
+
+indptr = torch.tensor([0, 3, 6], dtype=torch.int64, device="npu")
+indices = torch.tensor([2, 0, 0, 1, 2, 1], dtype=torch.int64, device="npu")
+data = torch.tensor([5, 0, 3, 1, 4, 2], dtype=torch.int64, device="npu")
+
+out_indptr, out_indices, count, edge_map = ops_gnn.csr_to_simple(
+    indptr, indices, data, is_sorted=False)
+print(out_indptr.cpu())    # tensor([0, 2, 4])
+print(out_indices.cpu())   # tensor([0, 2, 1, 2])
+print(count.cpu())         # tensor([2, 1, 2, 1])
+print(edge_map.cpu())      # tensor([0, 2, 2, 0, 3, 1])
+```
+
+---
+
 ### coo_to_csr — COO 边表转 CSR
 
 **产品支持情况：**

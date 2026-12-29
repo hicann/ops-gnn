@@ -1444,6 +1444,98 @@ print(col)    # tensor([0, 1, 0], device='npu:0')
 
 ---
 
+### csr_to_simple — CSR Row Deduplication
+
+**Product support:**
+
+- <term>Ascend 950PR&950DT series</term>: supported (arch35 SIMT kernels; unsorted rows are sorted on the NPU)
+- <term>Atlas A3 series</term>: not supported
+- <term>Atlas A2 series</term>: not supported
+
+**Signature:**
+
+```python
+def csr_to_simple(
+    indptr: Tensor,
+    indices: Tensor,
+    data: Optional[Tensor] = None,
+    is_sorted: bool = False,
+) -> Tuple[Tensor, Tensor, Tensor, Tensor]:
+```
+
+**Arguments:**
+
+| Argument | Type | In/Out | Description |
+|------|------|------|------|
+| indptr | Tensor | in | 1-D int32/int64 row pointer of length `num_rows + 1` on the NPU; must start at 0, be non-decreasing and end at `indices.numel()` |
+| indices | Tensor | in | 1-D int32/int64 column ids with the same dtype and device as `indptr`; every column id must be in `[0, INT32_MAX)` |
+| data | Optional[Tensor] | in | Optional 1-D int32/int64 original edge ids, same dtype, device and length as `indices`; its values must be a permutation of `[0, E)`. When omitted, the edge id is the storage position |
+| is_sorted | bool | in | `True` asserts that every row is already non-decreasing and disables sorting and sortedness checks; `False` (default) sorts each row by column on the NPU before deduplicating |
+
+**Returns**:
+
+`(out_indptr, out_indices, count, edge_map)`, four 1-D tensors on the same NPU
+with the dtype of `indices`:
+
+- `out_indptr` has length `num_rows + 1`;
+- `out_indices` and `count` have length `U` (the number of output edges), and
+  `out_indices` is ascending inside every row;
+- `count[u]` is the multiplicity of output edge `u`;
+- `edge_map` has length `E`, is indexed by the **original edge id**, and gives
+  the new edge id of every original edge; without `data` the original edge id is
+  the storage position.
+
+**Description**:
+
+Aligned with DGL `aten::CSRToSimple`:
+
+- equal columns inside a row are merged into one edge; `count` records the
+  multiplicity of every new edge and `edge_map` maps original edge ids to new
+  edge ids;
+- with `is_sorted=False`, each row (together with `data` or the original
+  positions) is sorted by ascending column; row order is unchanged;
+- an empty matrix (`num_rows == 0` or `E == 0`) returns an all-zero `out_indptr`
+  and empty arrays after input validation;
+- the CSR `data` array and the DGL `CSRMatrix.sorted` flag are not returned; the
+  output is always column-ascending inside every row.
+
+**Notes:**
+
+- Ascend 950 (arch35) only; A2/A3 are not supported.
+- int32/int64 only; `indptr`, `indices` and `data` must share one dtype and NPU device.
+- The host validates `indptr` (starts at 0, ends at `indices.numel()`, non-decreasing),
+  keeps column ids in `[0, INT32_MAX)`, limits `num_rows`, `nnz` and `U` to
+  `INT32_MAX`, and requires `data` to be a permutation of `[0, E)`.
+- A provided `data` is checked with a device sentinel; duplicates, missing values
+  or out-of-range values raise `RuntimeError` and no partial mapping is returned.
+- The output length `U` is read back after the device scan, so the call
+  synchronizes; `data` validation also synchronizes. The unsorted path sorts on
+  the NPU (no DGL CPU sort and no CPU fallback), so the DGL
+  `DGL_CSR_TO_SIMPLE_MAX_CPU_SORT_NNZ` threshold does not apply.
+- No autograd support; `data` must not require grad.
+- `COOToSimple`, the graph-level `dgl.to_simple` flow and edge-feature
+  aggregation are out of scope.
+
+**Example:**
+
+```python
+import torch
+import ops_gnn
+
+indptr = torch.tensor([0, 3, 6], dtype=torch.int64, device="npu")
+indices = torch.tensor([2, 0, 0, 1, 2, 1], dtype=torch.int64, device="npu")
+data = torch.tensor([5, 0, 3, 1, 4, 2], dtype=torch.int64, device="npu")
+
+out_indptr, out_indices, count, edge_map = ops_gnn.csr_to_simple(
+    indptr, indices, data, is_sorted=False)
+print(out_indptr.cpu())    # tensor([0, 2, 4])
+print(out_indices.cpu())   # tensor([0, 2, 1, 2])
+print(count.cpu())         # tensor([2, 1, 2, 1])
+print(edge_map.cpu())      # tensor([0, 2, 2, 0, 3, 1])
+```
+
+---
+
 ### coo_to_csr — COO Edge List to CSR
 
 **Product support:**
