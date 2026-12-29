@@ -251,3 +251,37 @@ def test_infinities_low_precision(npu_api, dtype):
     result = npu_api.segment_logsumexp(src.npu(), ptr.npu())
 
     assert_close(result, reference(src, [0, 1, 2, 3]), dtype)
+
+
+@pytest.mark.npu
+@pytest.mark.parametrize("segments", [1, 256])
+@pytest.mark.parametrize("peak_row", [0, -1])
+@pytest.mark.parametrize("rows, tail", [(32768, -17.0), (131072, -24.0)])
+def test_small_exponentials_in_long_segment(npu_api, segments, peak_row, rows, tail):
+    """Small terms must survive even when the largest term is read first."""
+    src = torch.full((rows, 3), tail, dtype=torch.float32)
+    src[peak_row] = 0.0
+    # Extra empty segments exercise the unsplit path as well.
+    ptr = torch.tensor([0] + [rows] * segments, dtype=torch.int32)
+    result = npu_api.segment_logsumexp(src.npu(), ptr.npu()).cpu()
+    expected = torch.logsumexp(src.double(), dim=0).float()
+    torch.testing.assert_close(result[0], expected, rtol=0, atol=3e-6)
+    assert torch.isneginf(result[1:]).all()
+
+
+@pytest.mark.npu
+@pytest.mark.parametrize("segments", [1, 256])
+def test_nonfinite_block_sums(npu_api, segments):
+    """Corrections must not turn an infinite sum into a NaN."""
+    rows = 4097
+    src = torch.full((rows, 5), -24.0, dtype=torch.float32)
+    src[0, 0] = float("inf")
+    src[-1, 1] = float("inf")
+    src[:, 2] = -float("inf")
+    src[1024, 3] = float("nan")
+    src[0, 4] = 0.0
+    ptr = torch.tensor([0] + [rows] * segments, dtype=torch.int32)
+    result = npu_api.segment_logsumexp(src.npu(), ptr.npu()).cpu()
+    expected = torch.logsumexp(src.double(), dim=0).float()
+    torch.testing.assert_close(result[0], expected, rtol=0, atol=3e-6, equal_nan=True)
+    assert torch.isneginf(result[1:]).all()

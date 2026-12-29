@@ -45,6 +45,7 @@
 #include <type_traits>
 
 #include "kernel_operator.h"
+#include "segment_logsumexp/op_kernel/common/segment_logsumexp_accumulate.h"
 #include "segment_logsumexp/op_kernel/common/segment_logsumexp_launch.h"
 
 namespace SegmentLogSumExpNpu {
@@ -129,6 +130,10 @@ struct TaskTensors {
     TBuf<TPosition::VECCALC> rowBuffer;     // one source row widened to fp32
     TBuf<TPosition::VECCALC> shiftBuffer;   // per-feature maximum / shift
     TBuf<TPosition::VECCALC> totalBuffer;   // per-feature exponential sum
+    TBuf<TPosition::VECCALC> partialBuffer;
+    LocalTensor<float> groupSum;
+    LocalTensor<float> blockSum;
+    LocalTensor<float> correction;
     LocalTensor<T> row;
     LocalTensor<T> tile;
     LocalTensor<float> wideRow;
@@ -150,12 +155,17 @@ __aicore__ inline void InitTensors(TaskTensors<T>& tensors, TPipe& pipe,
                                    GM_ADDR src, GM_ADDR indptr, GM_ADDR out,
                                    GM_ADDR splitMax, GM_ADDR splitSum)
 {
+    const uint32_t scratchWidth = CorrectionWidth(static_cast<uint32_t>(tiling.colTile));
     const uint32_t dtypeRowBytes = UbBytes(tiling.colTile, sizeof(T));
     pipe.InitBuffer(tensors.dtypeBuffer, dtypeRowBytes);
     pipe.InitBuffer(tensors.batchBuffer, SEGMENT_LOGSUMEXP_BATCH_BYTES);
-    pipe.InitBuffer(tensors.rowBuffer, UbBytes(tiling.colTile, sizeof(float)));
+    pipe.InitBuffer(tensors.rowBuffer, UbBytes(scratchWidth, sizeof(float)));
     pipe.InitBuffer(tensors.shiftBuffer, UbBytes(tiling.colTile, sizeof(float)));
-    pipe.InitBuffer(tensors.totalBuffer, UbBytes(tiling.colTile, sizeof(float)));
+    pipe.InitBuffer(tensors.totalBuffer, UbBytes(scratchWidth, sizeof(float)));
+    pipe.InitBuffer(tensors.partialBuffer, UbBytes(3 * scratchWidth, sizeof(float)));
+    tensors.groupSum = tensors.partialBuffer.template Get<float>();
+    tensors.blockSum = tensors.groupSum[scratchWidth];
+    tensors.correction = tensors.blockSum[scratchWidth];
     tensors.row = tensors.dtypeBuffer.template Get<T>();
     tensors.tile = tensors.batchBuffer.template Get<T>();
     tensors.wideRow = tensors.rowBuffer.template Get<float>();
@@ -320,8 +330,6 @@ __aicore__ inline SplitGeometry ResolveSplit(const TaskTensors<T>& tensors,
     return geo;
 }
 
-// Accumulates over the rows of a chunk: the per-feature maximum into `shift`, or
-// sum(exp(src - shift)) into `total`.
 template <bool kSum, typename T>
 __aicore__ inline void ReduceChunkRows(TaskTensors<T>& tensors,
                                        const SegmentLogSumExpTilingData& tiling,
@@ -330,6 +338,7 @@ __aicore__ inline void ReduceChunkRows(TaskTensors<T>& tensors,
     const uint32_t width = static_cast<uint32_t>(tiling.colTile);
     if constexpr (kSum) {
         Duplicate(tensors.total, 0.0F, static_cast<int32_t>(width));
+        Duplicate(tensors.correction, 0.0F, static_cast<int32_t>(width));
     } else {
         Duplicate(tensors.shift, SEGMENT_LOGSUMEXP_NEGATIVE_INFINITY, static_cast<int32_t>(width));
     }
@@ -344,14 +353,18 @@ __aicore__ inline void ReduceChunkRows(TaskTensors<T>& tensors,
                 Sub(tensors.wideRow, tensors.wideRow, tensors.shift,
                     static_cast<int32_t>(geo.win.valid));
                 Exp(tensors.wideRow, tensors.wideRow, static_cast<int32_t>(geo.win.valid));
-                Add(tensors.total, tensors.total, tensors.wideRow,
-                    static_cast<int32_t>(geo.win.valid));
+                AccumulateExp(tensors, row + i, geo.rows, static_cast<int32_t>(geo.win.valid));
             } else {
                 Max(tensors.shift, tensors.shift, tensors.wideRow,
                     static_cast<int32_t>(geo.win.valid));
             }
         }
         row += count;
+    }
+    if constexpr (kSum) {
+        if (geo.rows > SEGMENT_LOGSUMEXP_GROUP_ROWS) {
+            ApplyCorrection(tensors, static_cast<int32_t>(geo.win.valid));
+        }
     }
 }
 
@@ -438,11 +451,13 @@ __aicore__ inline void FinishPass(TaskTensors<T>& tensors,
     const WindowGeometry win = ResolveWindow(tiling, baseTask);
     const uint32_t width = static_cast<uint32_t>(tiling.colTile);
     Duplicate(tensors.total, 0.0F, static_cast<int32_t>(width));
+    Duplicate(tensors.correction, 0.0F, static_cast<int32_t>(width));
     for (uint64_t chunk = 0; chunk < tiling.rowChunks; ++chunk) {
-        LoadSplit(tensors.splitSum, tensors.wideRow, win.slot + chunk * tiling.colTile, width,
+        LoadSplit(tensors.splitSum, tensors.blockSum, win.slot + chunk * tiling.colTile, width,
                   events);
-        Add(tensors.total, tensors.total, tensors.wideRow, static_cast<int32_t>(width));
+        MergeBlock(tensors, static_cast<int32_t>(width));
     }
+    ApplyCorrection(tensors, static_cast<int32_t>(width));
     LoadSplit(tensors.splitMax, tensors.shift, win.slot, width, events);
     // A window without rows has total == 0, so ln(0) = -inf and the clamped
     // shift leaves the result at -inf; a window holding +inf keeps it at +inf.
