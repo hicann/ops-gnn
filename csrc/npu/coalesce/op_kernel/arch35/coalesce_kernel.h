@@ -15,7 +15,8 @@
 // runs; thread `(segment, channel)` folds [indptr[segment], indptr[segment + 1])
 // of the (edges, channels) source into one output element.
 //
-// Arithmetic matches the arch22 kernel: float32 accumulates in float32 and
+// Sum and mean use compensated float32 accumulation for duplicate groups.
+// As on arch22, float32 accumulates in float32 and
 // float16 also accumulates in float32, narrowing once at the final store. For
 // min/max a NaN wins over every finite value, matching torch/PyG extrema and
 // the arch35 SpMM repair rule; equal values keep the first edge of the segment.
@@ -28,6 +29,67 @@
 
 namespace opsgnn {
 namespace coalesce_simt_detail {
+
+__simt_callee__ __aicore__ inline void AddCompensated(float value, float& acc, float& correction)
+{
+    const float next = acc + value;
+    // Avoid inf - inf in the correction. Nonfinite results are retried below.
+    if (__builtin_isfinite(next)) {
+        correction += __builtin_fabsf(acc) >= __builtin_fabsf(value)
+                          ? (acc - next) + value
+                          : (value - next) + acc;
+    }
+    acc = next;
+}
+
+// Retry only a nonfinite reduction. A power of two at least twice the group
+// length leaves headroom even if all finite inputs have maximum magnitude.
+template <uint32_t Reduce, typename T, typename I>
+__simt_callee__ __aicore__ inline float RetryScaledSum(__gm__ const T* src, I begin, I end,
+                                                       int64_t offset, int64_t stride)
+{
+    const float count = static_cast<float>(end - begin);
+    // One extra binary exponent bit protects against rounding near FLT_MAX.
+    constexpr float headroom = 2.0f;
+    float restore = headroom;
+    while (restore < headroom * count) {
+        restore *= 2.0f;  // Keep scaling exact for normal binary values.
+    }
+    const float scale = 1.0f / restore;
+    float acc = 0.0f;
+    float correction = 0.0f;
+    float nonfinite = 0.0f;
+    // Keep values that would become subnormal in a separate unscaled sum.
+    const float cutoff = __FLT_MIN__ * restore;
+    float small = 0.0f;
+    float smallCorrection = 0.0f;
+    for (I edge = begin; edge < end; ++edge) {
+        const float value = opsgnn::simt::ToFloat(src[static_cast<int64_t>(edge) * stride + offset]);
+        if (__builtin_isfinite(value)) {
+            if (__builtin_fabsf(value) < cutoff) {
+                AddCompensated(value, small, smallCorrection);
+            } else {
+                AddCompensated(value * scale, acc, correction);
+            }
+        } else {
+            nonfinite += value;
+        }
+    }
+    if (!__builtin_isfinite(nonfinite)) {
+        return nonfinite;
+    }
+    const float result = acc + correction;
+    const float residual = small + smallCorrection;
+    if constexpr (Reduce == kCoalesceMean) {
+        // Scaling the numerator down again can erase subnormal means.
+        // Multiply by the combined ratio only in the underflow range.
+        if (__builtin_fabsf(result) < __FLT_MIN__ * count) {
+            return result * (restore / count) + residual * (1.0f / count);
+        }
+        return (result / count) * restore + residual / count;
+    }
+    return result * restore + residual;
+}
 
 }  // namespace coalesce_simt_detail
 
@@ -43,8 +105,14 @@ __simt_callee__ __aicore__ inline T ReduceSegment(__gm__ const int64_t* indptr,
     const int64_t stride = static_cast<int64_t>(channels);
     if constexpr (Reduce == kCoalesceSum || Reduce == kCoalesceMean) {
         float acc = 0.0f;
+        float correction = 0.0f;
         for (I edge = begin; edge < end; ++edge) {
-            acc += opsgnn::simt::ToFloat(src[static_cast<int64_t>(edge) * stride + offset]);
+            const float value = opsgnn::simt::ToFloat(src[static_cast<int64_t>(edge) * stride + offset]);
+            AddCompensated(value, acc, correction);
+        }
+        acc += correction;
+        if (!__builtin_isfinite(acc)) {
+            return opsgnn::simt::FromFloat<T>(RetryScaledSum<Reduce>(src, begin, end, offset, stride));
         }
         if constexpr (Reduce == kCoalesceMean) {
             return end > begin ? opsgnn::simt::FromFloat<T>(acc / static_cast<float>(end - begin))
