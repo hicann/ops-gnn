@@ -237,6 +237,22 @@ class TestSortEdgeIndex:
         check(sorted_edges.shape == (2, 0), "an empty graph must stay empty")
 
     @pytest.mark.npu
+    @pytest.mark.parametrize("by_row", [True, False])
+    def test_pyg_edge_index_returns_plain_tensor(self, npu_api, by_row):
+        pyg = pytest.importorskip("torch_geometric", minversion="2.5")
+        edges = edges_of([1, 0, 1, 0], [0, 1, 0, 0]).npu()
+        wrapped = pyg.EdgeIndex(edges, sparse_size=(2, 2))
+        attr = torch.arange(4, device=edges.device)
+        result, moved = npu_api.sort_edge_index(wrapped, attr, num_nodes=2, sort_by_row=by_row)
+        order = [3, 1, 0, 2] if by_row else [3, 0, 2, 1]
+
+        check(isinstance(result, torch.Tensor) and not isinstance(result, pyg.EdgeIndex),
+              "EdgeIndex must be returned as a plain Tensor")
+        check(result.device == edges.device, "the sorted edges must stay on the NPU")
+        torch.testing.assert_close(result.cpu(), edges.cpu()[:, order], allow_subclasses=False)
+        torch.testing.assert_close(moved.cpu(), torch.tensor(order))
+
+    @pytest.mark.npu
     def test_output_metadata(self, npu_api):
         edge_index = edges_of([2, 0, 1], [0, 1, 1]).npu()
 

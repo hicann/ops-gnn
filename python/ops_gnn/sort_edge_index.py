@@ -9,6 +9,7 @@
 """Public sort_edge_index API."""
 
 import operator
+import sys
 from typing import List, Optional, Tuple, Union
 
 import torch
@@ -153,6 +154,10 @@ def sort_edge_index(
                 [1, 0, 2, 1]], device='npu:0')
     """
     _check_edge_index(edge_index)
+    # Unwrap before sorting to prevent PyG from wrapping the reordered columns.
+    pyg = sys.modules.get('torch_geometric')
+    if pyg is not None and isinstance(edge_index, getattr(pyg, 'EdgeIndex', ())):
+        edge_index = edge_index.as_tensor()
     nodes = _resolve_num_nodes(edge_index, num_nodes)
     order = _edge_order(edge_index, nodes, sort_by_row)
     sorted_edges = torch.index_select(edge_index, 1, order)
