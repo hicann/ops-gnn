@@ -175,6 +175,44 @@ class TestCooToCsr:
         assert_matches((indptr.cpu(), indices.cpu(), data.cpu()), expected)
 
     @pytest.mark.npu
+    @pytest.mark.parametrize("dtype", [torch.int32, torch.int64], ids=["int32", "int64"])
+    def test_stream_ordering_with_recycled_scratch(self, npu_api, dtype):
+        # Queue slow work followed by an in-place fill of a temporary tensor
+        # released back to the caching allocator on the same stream. The host
+        # split upload in coo_to_csr must stay ordered after that fill.
+        num_rows = 10000
+        ids = torch.arange(num_rows, dtype=dtype)
+        offsets = torch.tensor([-7, -1, 1, 7], dtype=dtype)
+        row = torch.cat((ids.repeat_interleave(4), ids))
+        col = torch.cat((((ids[:, None] + offsets) % num_rows).sort(1).values.flatten(), ids))
+        expected = _golden.coo_to_csr_reference(row, col, num_rows)
+
+        # Use a separate stream per dtype to reduce interference from
+        # allocations left by earlier cases on the default stream.
+        stream = torch.npu.Stream()
+        with torch.npu.stream(stream):
+            row_npu = row.npu()
+            col_npu = col.npu()
+
+            mat = torch.ones((2048, 2048), dtype=torch.float16, device="npu")
+            scratch_mm = torch.empty_like(mat)
+            torch.mm(mat, mat, out=scratch_mm)
+            stream.synchronize()
+
+            # Reuse depends on allocator state and timing. Release the prior outputs
+            # and clear idle blocks before each attempt to favor the just-freed block.
+            for fill_value in (0, 1, 2) * 10:
+                torch.npu.empty_cache()
+                previous = torch.empty(240000, dtype=torch.int32, device="npu")
+                for _ in range(24):
+                    torch.mm(mat, mat, out=scratch_mm)
+                previous.fill_(fill_value)
+                del previous
+                indptr, indices, out_data = npu_api.coo_to_csr(row_npu, col_npu, num_rows)
+                assert_matches((indptr.cpu(), indices.cpu(), out_data.cpu()), expected)
+                del indptr, indices, out_data
+
+    @pytest.mark.npu
     @pytest.mark.parametrize("row,col,num_rows,match", [
         pytest.param([0, 1, 2], [0, 1, 2], 2, "row ids outside", id="row_equals_num_rows"),
         pytest.param([0, -1], [0, 1], 3, "row ids outside", id="negative_row"),

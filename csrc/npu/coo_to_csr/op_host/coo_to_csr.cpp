@@ -81,6 +81,7 @@ struct BandPlan {
 
 // Device table holding one (blocks + 1)-entry row split per band.
 struct SplitTable {
+    torch::Tensor tensor;
     uint32_t* device;
     int64_t width;
 };
@@ -220,11 +221,13 @@ PassContext MakePassContext(const torch::Tensor& row, const Scratch& scratch, co
     ctx.stream = c10_npu::getCurrentNPUStream(row.device().index()).stream();
     ctx.count.bands = plan.countBands;
     ctx.count.blocks = plan.countBlocks;
-    ctx.count.split = {reinterpret_cast<uint32_t*>(scratch.countSplit.data_ptr<int32_t>()),
+    ctx.count.split = {scratch.countSplit,
+                       reinterpret_cast<uint32_t*>(scratch.countSplit.data_ptr<int32_t>()),
                        static_cast<int64_t>(plan.countBlocks) + 1};
     ctx.scatter.bands = plan.scatterBands;
     ctx.scatter.blocks = plan.scatterBlocks;
-    ctx.scatter.split = {reinterpret_cast<uint32_t*>(scratch.scatterSplit.data_ptr<int32_t>()),
+    ctx.scatter.split = {scratch.scatterSplit,
+                         reinterpret_cast<uint32_t*>(scratch.scatterSplit.data_ptr<int32_t>()),
                          static_cast<int64_t>(plan.scatterBlocks) + 1};
     return ctx;
 }
@@ -241,13 +244,18 @@ BandRange MakeBand(const PassPlan& plan, int64_t numRows, int64_t band)
 }
 
 // A band owns its split slice, so the launches of neighbouring bands never race
-// on the buffer.
+// on the buffer. Upload via torch_npu's stream-ordered copy_ so writes into a
+// recycled caching-allocator block stay ordered after earlier work on the same
+// stream without dangling references to the local host vector.
 void UploadBandSplit(const PassPlan& plan, int64_t band, const BandRange& range)
 {
-    uint32_t* device = plan.split.device + band * plan.split.width;
-    const size_t bytes = static_cast<size_t>(plan.blocks + 1) * sizeof(uint32_t);
-    CheckAcl(aclrtMemcpy(device, bytes, range.split.data(), bytes, ACL_MEMCPY_HOST_TO_DEVICE),
-             "row split upload");
+    const int64_t count = static_cast<int64_t>(plan.blocks) + 1;
+    const auto host = torch::from_blob(
+        const_cast<uint32_t*>(range.split.data()),
+        {count},
+        torch::TensorOptions().dtype(at::kInt).device(torch::kCPU));
+    torch::Tensor slice = plan.split.tensor.narrow(0, band * plan.split.width, count);
+    slice.copy_(host, /*non_blocking=*/false);
 }
 
 // An AIV whose observed [min, max] escapes its assigned range means the kernel
@@ -358,10 +366,11 @@ std::tuple<torch::Tensor, torch::Tensor, torch::Tensor> CooToCsrImpl(const torch
     TORCH_CHECK(static_cast<int64_t>(indptrHost.back()) == nnz,
                 kApi, ": row ids outside [0, num_rows) detected (counted ", indptrHost.back(),
                 " of ", nnz, " edges)");
-    CheckAcl(aclrtMemcpy(indptr.data_ptr<IdT>(), static_cast<size_t>(numRows + 1) * sizeof(IdT),
-                         indptrHost.data(), static_cast<size_t>(numRows + 1) * sizeof(IdT),
-                         ACL_MEMCPY_HOST_TO_DEVICE),
-             "indptr upload");
+    const auto indptrCpu = torch::from_blob(
+        const_cast<IdT*>(indptrHost.data()),
+        {numRows + 1},
+        torch::TensorOptions().dtype(row.scalar_type()).device(torch::kCPU));
+    indptr.copy_(indptrCpu, /*non_blocking=*/false);
 
     const IdT* dataPtr = hasData ? data.data_ptr<IdT>() : nullptr;
     RunScatterPass<IdT>(ctx, col.data_ptr<IdT>(), dataPtr, indptr.data_ptr<IdT>(),
