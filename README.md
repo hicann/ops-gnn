@@ -236,6 +236,7 @@ print(result.shape)  # torch.Size([4, 6, 64])
 | `csr_is_sorted` | 判断 CSR 每行列索引是否非降（对齐 DGL `CSRIsSorted`；重复列算有序） | NPU（950，arch35） | [csr_is_sorted — CSR 行内有序性检查](docs/zh/api_reference.md#csr_is_sorted--csr-行内有序性检查) |
 | `csr_get_row_nnz` | CSR 每行非零元个数（入度/行长度） | NPU（A2/A3 arch22；950 arch35） | [csr_get_row_nnz — CSR 每行非零元个数](docs/zh/api_reference.md#csr_get_row_nnz--csr-每行非零元个数) |
 | `csr_slice_rows` | 按行列表或连续行区间切分 CSR，输出 CSR | NPU（A2/A3，arch22） | [csr_slice_rows — CSR 行切分](docs/zh/api_reference.md#csr_slice_rows--csr-行切分) |
+| `csr_is_nonzero` / `csr_is_nonzero_scalar` | CSR 结构存在性查询：按 `(row, col)` 判断是否存在已存储条目，支持查询广播；标量入口同步返回 host bool（对齐 DGL `CSRIsNonZero`） | NPU（950，arch35） | [csr_is_nonzero — CSR 结构存在性查询](docs/zh/api_reference.md#csr_is_nonzero--csr-结构存在性查询) |
 | `csr_get_data` | CSR 边对查询：按 (row, col) 返回首个匹配条目的值（对齐 DGL `CSRGetData`） | NPU（A2/A3 arch22；950 arch35） | [csr_get_data — CSR 边对查询](docs/zh/api_reference.md#csr_get_data--csr-边对查询) |
 | `csr_get_data_and_indices` | CSR 边对查询：返回所有匹配条目的全局边号与值（ops_gnn 扩展接口，非 DGL 三元组） | NPU（A2/A3 arch22；950 arch35） | [csr_get_data_and_indices — CSR 全匹配查询](docs/zh/api_reference.md#csr_get_data_and_indices--csr-全匹配查询) |
 | `csr_get_row_data` | CSR 行取值：按行号拼接所选行的全部条目值（对齐 DGL `CSRGetRowData`） | NPU（A2/A3 arch22；950 arch35） | [csr_get_row_data — CSR 行取值拼接](docs/zh/api_reference.md#csr_get_row_data--csr-行取值拼接) |

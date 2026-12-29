@@ -2064,6 +2064,89 @@ print(ops_gnn.csr_get_row_nnz(indptr, rows))   # tensor([2, 0, 3, 0], device='np
 
 ---
 
+### csr_is_nonzero — CSR Structural Existence Query
+
+**Supported products:**
+
+- <term>Ascend 950PR&950DT products</term>: Supported
+- <term>Atlas A3 products</term>: Not supported
+- <term>Atlas A2 products</term>: Not supported
+
+**Function signature:**
+
+```python
+def csr_is_nonzero(
+    indptr: Tensor,
+    indices: Tensor,
+    rows: Tensor,
+    cols: Tensor,
+) -> Tensor:
+
+def csr_is_nonzero_scalar(
+    indptr: Tensor,
+    indices: Tensor,
+    row: int,
+    col: int,
+    num_cols: int,
+) -> bool:
+```
+
+Check whether `(row, col)` is a stored CSR entry, that is, whether `col` appears in
+`indices[indptr[row], indptr[row + 1])`. This is a structural existence query; no data
+array is read or compared. It mirrors the batch and scalar overloads of DGL
+`aten::CSRIsNonZero`: the batch entry returns a 0/1 device tensor in the query dtype,
+and the scalar entry returns a host `bool` synchronously.
+
+The batch entry broadcasts when exactly one query side has length 1. Both query sides
+may be empty together, which yields a length-0 result; `(0, N>1)` and `(N>1, 0)` are
+rejected. Columns need not be sorted, duplicate edges are accepted, and repeated
+queries are evaluated independently.
+
+| Parameter | Type | I/O | Description |
+|-----------|------|-----|-------------|
+| indptr | Tensor | Input | 1-D NPU int32/int64 row boundaries of length `num_rows + 1`; it must start at 0, be non-decreasing and end at `indices.numel()` |
+| indices | Tensor | Input | 1-D NPU int32/int64 stored columns, same dtype and device as `indptr` |
+| rows | Tensor | Input | Batch query rows, 1-D NPU int32/int64 with the dtype/device of `indices`; its length must equal `cols`, or either side may have length 1 |
+| cols | Tensor | Input | Batch query columns, 1-D NPU int32/int64 with the dtype/device of `rows`; the two sides must be empty together or non-empty together |
+| row (int) | int | Input | Query row for `csr_is_nonzero_scalar` in `[0, num_rows)` |
+| col (int) | int | Input | Query column for `csr_is_nonzero_scalar` in `[0, num_cols)` |
+| num_cols (int) | int | Input | Non-negative column count of the CSR matrix; used to reproduce DGL's scalar column-bound check |
+
+**Returns:**
+
+The batch entry returns a 1-D tensor of length `max(len(rows), len(cols))` with the
+query dtype, holding `1` for hits and `0` for misses in input order. The scalar entry
+returns a Python `bool`.
+
+**Notes:**
+
+- int32/int64 indices only; `indptr`, `indices` and the query arrays must share one dtype and NPU device and be 1-D. `num_rows`, `nnz` and the query count are limited to `INT32_MAX`.
+- Columns do not need to be sorted: the Ascend kernel scans each row segment in storage order. Duplicate edges hit at the first matching entry, and repeated queries are not deduplicated.
+- In the batch entry an out-of-range row (including a negative one) returns `0`, and an out-of-range or negative column is a miss; neither raises. The scalar entry raises when `row` or `col` is outside the matrix, matching the difference between DGL's scalar and batch overloads.
+- `indptr` is validated strictly: it must start at 0, end at `indices.numel()` and never decrease. Malformed CSR metadata raises on the host. The batch query-length rule also rejects one empty side paired with a non-empty side.
+- Batch results are 0/1 values in the index dtype, not `torch.bool`; callers convert explicitly when needed. The operator accepts no data array and provides no autograd support.
+- The target build is Ascend 950 (`arch35`, `dav-3510`). Host metadata validation reads back a few boundary flags and synchronizes once; after that the query kernel runs asynchronously on the current PyTorch NPU stream without a post-launch host wait for contiguous inputs. Non-contiguous inputs are copied and synchronize around the copy. The scalar entry uses the single-query path of the same batch kernel and always synchronizes to return a host bool.
+- The scalar entry is intended for one-off queries; use `csr_is_nonzero` in bulk. Broadcast queries (one side of length 1) are supported only by the batch entry.
+
+**Example:**
+
+```python
+import torch
+import ops_gnn
+
+indptr = torch.tensor([0, 3, 5, 5], dtype=torch.int64, device="npu")
+indices = torch.tensor([1, 2, 4, 0, 3], dtype=torch.int64, device="npu")
+rows = torch.tensor([0, 0, 2], dtype=torch.int64, device="npu")
+cols = torch.tensor([2, 3, 0], dtype=torch.int64, device="npu")
+
+flags = ops_gnn.csr_is_nonzero(indptr, indices, rows, cols)
+# tensor([1, 0, 0], device='npu:0')
+hit = ops_gnn.csr_is_nonzero_scalar(indptr, indices, 0, 2, 8)
+# True
+```
+
+---
+
 ### csr_get_data — CSR Pair Lookup
 
 **Signature:**

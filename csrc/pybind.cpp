@@ -79,6 +79,7 @@
 #else
 #include "gather_coo/op_host/gather_coo.h"
 #include "grid_cluster/op_host/grid_cluster.h"
+#include "csr_is_nonzero/op_host/csr_is_nonzero.h"
 #include "csr_to_coo/op_host/csr_to_coo.h"
 #include "csr_to_simple/op_host/csr_to_simple.h"
 #include "csr_is_sorted/op_host/csr_is_sorted.h"
@@ -927,6 +928,18 @@ void BindCsrIsSorted(py::module_& m)
           py::call_guard<py::gil_scoped_release>());
 }
 
+void BindCsrIsNonzero(py::module_& m)
+{
+    m.def("csr_is_nonzero", &opsgnn::CsrIsNonzero, py::arg("indptr"), py::arg("indices"),
+          py::arg("rows"), py::arg("cols"),
+          "Resolve (row, col) existence queries against a CSR matrix on Ascend NPU",
+          py::call_guard<py::gil_scoped_release>());
+    m.def("csr_is_nonzero_scalar", &opsgnn::CsrIsNonzeroScalar, py::arg("indptr"),
+          py::arg("indices"), py::arg("row"), py::arg("col"), py::arg("num_cols"),
+          "Resolve one (row, col) query against a CSR matrix on Ascend NPU",
+          py::call_guard<py::gil_scoped_release>());
+}
+
 void BindArch35(py::module_& m)
 {
     m.attr("npu_arch") = "dav-3510";
@@ -936,6 +949,7 @@ void BindArch35(py::module_& m)
     BindCsrToCoo(m);
     BindCsrToSimple(m);
     BindCsrIsSorted(m);
+    BindCsrIsNonzero(m);
     BindSegmentLogSumExp(m);
     m.def("grid_cluster", &opsgnn::grid_cluster_npu,
           py::arg("pos"), py::arg("size"), py::arg("start") = py::none(),

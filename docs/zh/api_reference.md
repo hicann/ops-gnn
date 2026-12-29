@@ -1950,6 +1950,86 @@ print(ops_gnn.csr_get_row_nnz(indptr, rows))   # tensor([2, 0, 3, 0], device='np
 
 ---
 
+### csr_is_nonzero — CSR 结构存在性查询
+
+**产品支持情况：**
+
+- <term>Ascend 950PR&950DT系列产品</term>：支持
+- <term>Atlas A3系列产品</term>：不支持
+- <term>Atlas A2系列产品</term>：不支持
+
+**函数签名：**
+
+```python
+def csr_is_nonzero(
+    indptr: Tensor,
+    indices: Tensor,
+    rows: Tensor,
+    cols: Tensor,
+) -> Tensor:
+
+def csr_is_nonzero_scalar(
+    indptr: Tensor,
+    indices: Tensor,
+    row: int,
+    col: int,
+    num_cols: int,
+) -> bool:
+```
+
+查询 CSR 矩阵中 `(row, col)` 是否为已存储条目，即列号 `col` 是否出现在
+`indices[indptr[row], indptr[row + 1])` 中；该判断是结构存在性，不比较任何 data
+数组的值。语义对齐 DGL `aten::CSRIsNonZero` 的批量与标量重载：批量入口返回与查询
+同 dtype 的 0/1 设备张量，标量入口同步返回 host `bool`。
+
+批量入口支持一侧长度为 1 的查询广播，`rows`/`cols` 两侧均为空时返回长度 0 的
+结果；`(0, N>1)` 与 `(N>1, 0)` 按非法组合报错。行内列号不要求有序，重复边只需
+命中一次，重复查询按位置逐项返回。
+
+| 参数 | 类型 | 输入/输出 | 说明 |
+|------|------|------|------|
+| indptr | Tensor | 输入 | 长度 `num_rows + 1` 的 1-D NPU int32/int64 行偏移；必须从 0 开始、单调不减、末项等于 `indices.numel()` |
+| indices | Tensor | 输入 | 1-D NPU int32/int64 已存储列号，与 `indptr` 同 dtype、同设备 |
+| rows | Tensor | 输入 | 批量查询行号，1-D NPU int32/int64，与 `indices` 同 dtype、同设备；长度须等于 `cols`，或任一侧长度为 1 |
+| cols | Tensor | 输入 | 批量查询列号，1-D NPU int32/int64，与 `rows` 同 dtype、同设备；两侧须同时为空或同时非空 |
+| row (int) | int | 输入 | `csr_is_nonzero_scalar` 的查询行号，取值 `[0, num_rows)` |
+| col (int) | int | 输入 | `csr_is_nonzero_scalar` 的查询列号，取值 `[0, num_cols)` |
+| num_cols (int) | int | 输入 | CSR 矩阵列数，须非负；用于复现 DGL 标量重载的列上界校验 |
+
+**返回值说明：**
+
+批量入口返回长度 `max(len(rows), len(cols))` 的 1-D 设备张量，dtype 与查询数组一致，
+命中为 `1`、未命中为 `0`；查询顺序与输入一致。标量入口返回 Python `bool`。
+
+**注意事项：**
+
+- 仅支持 int32/int64 索引，`indptr`、`indices`、查询数组必须同 dtype、同 NPU 设备，且均为 1-D；不能混用 dtype。数组长度（`num_rows`、`nnz`）与查询数均要求不超过 `INT32_MAX`。
+- 行内不要求有序：Ascend 内核按存储顺序扫描行段，重复列命中任一即为 1；重复边与重复查询均不去重。
+- 批量入口中行号越界（含负数）输出 `0`，列号越界（含负数）按未命中返回 `0`，不报错；标量入口要求行/列都在矩阵范围内，越界直接报错，这对应 DGL 标量与批量重载的差异。
+- 严格校验 `indptr`：首项为 0、末项等于 `indices.numel()`、单调不减；非法 CSR 在 Host 直接报错。批量的查询长度规则也不允许一侧为空而另一侧非空。
+- 批量返回的 0/1 张量不是 `torch.bool`；若需要布尔结果请调用方显式转换。本算子不接收 data，也不支持 autograd。
+- 目标架构为 Ascend 950（`arch35`，`dav-3510`）。Host 元数据校验会读回少量边界值并同步一次；校验通过后查询 kernel 在当前 PyTorch NPU stream 上异步执行，普通连续输入返回前不再等待该 kernel。非连续输入会被拷贝，拷贝前后各有一次同步。标量入口使用同一个批量 kernel 的单查询路径，必然同步返回 host bool。
+- 标量入口只为单次查询提供 host bool；批量场景应使用 `csr_is_nonzero`。一侧长度为 1 的广播查询只在批量入口支持。
+
+**使用示例：**
+
+```python
+import torch
+import ops_gnn
+
+indptr = torch.tensor([0, 3, 5, 5], dtype=torch.int64, device="npu")
+indices = torch.tensor([1, 2, 4, 0, 3], dtype=torch.int64, device="npu")
+rows = torch.tensor([0, 0, 2], dtype=torch.int64, device="npu")
+cols = torch.tensor([2, 3, 0], dtype=torch.int64, device="npu")
+
+flags = ops_gnn.csr_is_nonzero(indptr, indices, rows, cols)
+# tensor([1, 0, 0], device='npu:0')
+hit = ops_gnn.csr_is_nonzero_scalar(indptr, indices, 0, 2, 8)
+# True
+```
+
+---
+
 ### csr_get_data — CSR 边对查询
 
 **函数签名：**
