@@ -273,6 +273,12 @@ experimental 算子使用 `experimental/<op>/` 独立目录，与正式算子共
 `OPSGNN_BUILD_EXPERIMENTAL=OFF` 可关闭；CMake 使用 `-DOPSGNN_BUILD_EXPERIMENTAL=OFF`。
 切换后重新构建安装，OFF 时不安装 `ops_gnn.experimental`。
 
+### 已提供的 experimental 算子
+
+| 算子 | 说明 | 支持设备 | API |
+|---|---|---|---|
+| `spline_basis` | PyG 样条基函数与权重行号 | NPU（A2/A3 arch22；950 arch35） | [spline_basis](docs/zh/api_reference.md#spline_basis--样条基函数与权重行号) |
+
 新增方式见
 [开发指导：新增 experimental 算子](docs/zh/development_guide.md#七新增-experimental-算子)。
 

@@ -101,6 +101,10 @@
 #include "knn/op_host/knn.h"
 #endif
 
+#if defined(OPSGNN_WITH_EXPERIMENTAL) && defined(OPSGNN_EXPERIMENTAL_HAS_SPLINE_BASIS)
+#include "experimental/spline_basis/op_host/spline_basis.h"
+#endif
+
 namespace py = pybind11;
 
 namespace opsgnn {
@@ -986,6 +990,24 @@ void BindArch35(py::module_& m)
 }
 #endif
 
+// The experimental spline operators are optional: each submodule entry is
+// guarded by the same feature macro that compiles its kernel, so a build that
+// only carries a subset exposes exactly that subset. Keeping the block in its
+// own function leaves PYBIND11_MODULE a short list of registration calls.
+void BindSplineExperimental(py::module_& m)
+{
+#ifdef OPSGNN_WITH_EXPERIMENTAL
+    py::module_ exp = m.def_submodule("experimental");
+#ifdef OPSGNN_EXPERIMENTAL_HAS_SPLINE_BASIS
+    exp.def("spline_basis", &opsgnn::SplineBasis, py::arg("pseudo"), py::arg("kernel_size"),
+            py::arg("opened"), py::arg("degree"),
+            "Spline basis and weight index of pseudo[E, D] (NPU)");
+#endif
+#else
+    (void)m;
+#endif
+}
+
 // csr_get_row_nnz has a native kernel on both architectures, so it is bound
 // once here instead of in both architecture entry points.
 void BindCsrRowNnz(py::module_& m)
@@ -1019,9 +1041,9 @@ PYBIND11_MODULE(TORCH_EXTENSION_NAME, m)
     // binding is shared like the scatter family above.
     BindDisjointUnionCoo(m);
     BindCsrRowNnz(m);
-#ifdef OPSGNN_WITH_EXPERIMENTAL
-    m.def_submodule("experimental");
-#endif
+    // BindSplineExperimental creates the experimental submodule under the same
+    // feature guard, so the bare def_submodule() that used to sit here is gone.
+    BindSplineExperimental(m);
     RegisterNonDiagMaskCompat(m);
     RegisterIndexSelectCompat(m);
 #ifdef OPSGNN_DAV_2201

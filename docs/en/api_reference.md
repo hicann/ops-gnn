@@ -5201,3 +5201,49 @@ c_indptr, c_indices, c_weights = csrmm(
 ```
 
 Tests live in `test/csrmm/arch22/`.
+
+## Experimental Operators
+
+Experimental operators are exposed through `ops_gnn.experimental`. They are
+enabled by default; the switch, directory layout and registration rules are in
+[Adding Experimental Operators](development_guide.md#adding-experimental-operators).
+The operator below belongs to the spline family used by PyG `SplineConv`;
+its semantics match the CPU path of `pytorch_spline_conv`.
+
+Common contract: floating point inputs and outputs share one dtype (FP32 / FP16
+/ BF16) and one NPU device, indices are int64 and tensors are strided. FP16/BF16
+are converted to FP32 in UB and rounded once. A mismatched dtype, shape or
+dimension raises `RuntimeError`; there is no CPU fallback.
+
+### spline_basis — Spline basis and weight index
+
+```python
+from ops_gnn.experimental import spline_basis
+
+basis, weight_index = spline_basis(pseudo, kernel_size, opened, degree)
+```
+
+- `pseudo`: `(E, D)` float tensor in `[0, 1]`, `D <= 12`.
+- `kernel_size`: 1-D int64 knot counts of length `D`.
+- `opened`: 1-D uint8 flags of length `D`, 1 for an open spline.
+- `degree`: 1, 2 or 3.
+- Returns `basis` `(E, S)` with the dtype of `pseudo` and `weight_index`
+  `(E, S)` int64, where `S = (degree + 1) ** D <= 4096`.
+
+`E == 0` returns empty tensors without a launch. `SPLINE_NPU_VALIDATE_VALUES=1`
+enables the optional host value check (it synchronizes and is not part of the
+numerical timing).
+
+```python
+import torch, torch_npu
+from ops_gnn.experimental import spline_basis
+
+pseudo = torch.rand(1024, 3, device="npu:0")
+kernel_size = torch.tensor([5, 5, 5], dtype=torch.int64, device="npu:0")
+opened = torch.ones(3, dtype=torch.uint8, device="npu:0")
+basis, index = spline_basis(pseudo, kernel_size, opened, 1)
+```
+
+Supported on A2/A3 (arch22) and 950 (arch35). Design notes:
+`experimental/spline_basis/docs/en/spline_basis_design_en.md`; tests:
+`test/experimental/spline_basis/`.

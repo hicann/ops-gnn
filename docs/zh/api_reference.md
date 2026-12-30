@@ -4716,3 +4716,47 @@ c_indptr, c_indices, c_weights = csrmm(
 ```
 
 测试位于 `test/csrmm/arch22/`。
+
+## experimental 算子
+
+experimental 算子通过 `ops_gnn.experimental` 命名空间提供，默认随构建启用；
+关闭方式、目录与注册约定见
+[开发指导：新增 experimental 算子](development_guide.md#七新增-experimental-算子)。
+本算子属于样条卷积算子族，语义对齐 PyG `torch_geometric.nn.conv.SplineConv`
+的底层算子，参考实现与源项目 `pytorch_spline_conv` 的 CPU 路径一致。
+
+公共约束：所有浮点输入/输出同 dtype（FP32 / FP16 / BF16）且在同一 NPU 设备上，
+索引为 int64，张量为 strided 布局；FP16/BF16 在 UB 内转换为 FP32 计算后一次舍入。
+不满足的 dtype、形状或维度直接抛 `RuntimeError`，没有 CPU 回退。
+
+### spline_basis — 样条基函数与权重行号
+
+```python
+from ops_gnn.experimental import spline_basis
+
+basis, weight_index = spline_basis(pseudo, kernel_size, opened, degree)
+```
+
+- `pseudo`：`(E, D)` 浮点张量，取值 `[0, 1]`；`D <= 12`。
+- `kernel_size`：一维 int64，长度 `D`，每个维度的 knot 数。
+- `opened`：一维 uint8，长度 `D`，1 表示该维为开样条。
+- `degree`：1、2 或 3。
+- 返回 `basis`：`(E, S)`，dtype 随 `pseudo`；`weight_index`：`(E, S)` int64，
+  `S = (degree + 1) ** D <= 4096`。
+
+`E == 0` 返回空张量且不启动内核。设置 `SPLINE_NPU_VALIDATE_VALUES=1` 可启用
+主机侧 knot/open/pseudo 值域检查（会引入同步，不参与数值计时）。
+
+```python
+import torch, torch_npu
+from ops_gnn.experimental import spline_basis
+
+pseudo = torch.rand(1024, 3, device="npu:0")
+kernel_size = torch.tensor([5, 5, 5], dtype=torch.int64, device="npu:0")
+opened = torch.ones(3, dtype=torch.uint8, device="npu:0")
+basis, index = spline_basis(pseudo, kernel_size, opened, 1)
+```
+
+支持 A2/A3（arch22）与 950（arch35）。设计见
+`experimental/spline_basis/docs/zh/spline_basis_design.md`，测试位于
+`test/experimental/spline_basis/`。

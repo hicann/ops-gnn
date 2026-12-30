@@ -6,4 +6,8 @@
 # INCLUDING BUT NOT LIMITED TO NON-INFRINGEMENT, MERCHANTABILITY, OR FITNESS FOR A PARTICULAR PURPOSE.
 # See LICENSE in the root of the software repository for the full text of the License.
 
-"""Architecture-specific tests for experimental operators."""
+"""Experimental ``spline_basis`` operator."""
+
+__all__ = ["spline_basis"]
+
+from .spline_basis import spline_basis

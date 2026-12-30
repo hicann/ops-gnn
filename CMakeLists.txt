@@ -475,8 +475,19 @@ function(collect_npu_arch_sources ARCH_NAME OUT_KERNEL_FILES OUT_KERNEL_HEADERS 
         endforeach()
         list(FILTER EXP_KERNEL_FILES EXCLUDE REGEX "/experimental/common/")
         list(FILTER EXP_KERNEL_HEADERS EXCLUDE REGEX "/experimental/common/")
+        # The per-arch entry translates include op_kernel/common, op_host and
+        # experimental/common headers indirectly, and the ASC compile only
+        # DEPENDS on NPU_KERNEL_HEADERS (no depfile). Listing those shared
+        # headers keeps incremental builds from pairing a stale .o with a
+        # changed launch/tiling declaration.
+        file(GLOB_RECURSE EXP_SHARED_HEADERS
+            CONFIGURE_DEPENDS
+            experimental/*/op_kernel/common/*.h
+            experimental/*/op_host/*.h
+            experimental/common/*.h
+        )
         list(APPEND ARCH_KERNEL_FILES ${EXP_KERNEL_FILES})
-        list(APPEND ARCH_KERNEL_HEADERS ${EXP_KERNEL_HEADERS})
+        list(APPEND ARCH_KERNEL_HEADERS ${EXP_KERNEL_HEADERS} ${EXP_SHARED_HEADERS})
     endif()
 
     list(REMOVE_DUPLICATES ARCH_HOST_FILES)

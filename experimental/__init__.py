@@ -7,3 +7,11 @@
 # See LICENSE in the root of the software repository for the full text of the License.
 
 __all__ = []
+
+try:
+    from .spline_basis import spline_basis
+except ModuleNotFoundError as exc:
+    if exc.name != __name__ + ".spline_basis":
+        raise
+else:
+    __all__.append("spline_basis")
