@@ -10,6 +10,8 @@
 
 #include "random_walk.h"
 
+#ifndef OPSGNN_DAV_2201
+
 #include "random_walk/common/philox_host.h"
 #include "random_walk/op_kernel/arch35/random_walk.h"
 #include "torch_npu/csrc/core/npu/NPUStream.h"
@@ -144,3 +146,5 @@ std::tuple<torch::Tensor, torch::Tensor> random_walk_npu(
 }
 
 }  // namespace opsgnn
+
+#endif  // OPSGNN_DAV_2201

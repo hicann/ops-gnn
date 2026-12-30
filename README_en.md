@@ -206,7 +206,7 @@ print(result.shape)  # torch.Size([4, 6, 64])
 | `gather_mm_scatter` | Gather matmul accumulated into `idx_c` targets | NPU (A2/A3, arch22) | [gather_mm_scatter — Gather Matmul with Scatter Accumulation](docs/en/api_reference.md#gather_mm_scatter--gather-matmul-with-scatter-accumulation) |
 | `disjoint_union_coo` | Concatenate COO matrices with cumulative offsets (DGL `DisjointUnionCoo` parity) | NPU (A2/A3 arch22, 950 arch35) | [disjoint_union_coo — COO concatenation](docs/en/api_reference.md) |
 | `fps` | torch_cluster-compatible farthest point sampling | NPU (A2/A3 arch22, 950 arch35) | [fps — Farthest Point Sampling](docs/en/api_reference.md#fps--farthest-point-sampling) |
-| `random_walk` | Uniform or node2vec-biased random walks on COO graphs | NPU | [random_walk — NPU Random Walk](docs/en/api_reference.md#random_walk--npu-random-walk) |
+| `random_walk` | Uniform or node2vec-biased random walks on COO graphs | NPU (A2/A3 arch22; 950 arch35) | [random_walk — NPU Random Walk](docs/en/api_reference.md#random_walk--npu-random-walk) |
 | `sample` | Uniform with-replacement CSR neighbor sampling (torch_sparse.sample parity) | NPU (A2/A3 arch22, 950 arch35) | [sample — CSR Neighbor Sampling](docs/en/api_reference.md#sample--csr-neighbor-sampling-torch_sparsesample-parity) |
 | `subgraph` | Induced subgraph of a CSR graph on a node subset (nodes-order relabelling, optional original edge ids) | NPU (A2/A3 arch22, 950 arch35) | [subgraph — CSR Induced Subgraph](docs/en/api_reference.md#subgraph--csr-induced-subgraph) |
 | `k_hop_subgraph` | PyG k-hop subgraph traversal, edge filtering and local node mapping | NPU (A2/A3, arch22) | [k_hop_subgraph — PyG k-Hop Subgraph](docs/en/api_reference.md#k_hop_subgraph--pyg-k-hop-subgraph) |

@@ -38,6 +38,7 @@
 #include "non_diag_mask/op_host/non_diag_mask.h"
 #include "sample/op_host/sample.h"
 #include "index_select/op_host/index_select.h"
+#include "random_walk/op_host/random_walk.h"  // bound on both arch branches
 #ifdef OPSGNN_DAV_2201
 #include <torch/csrc/Exceptions.h>
 #include <torch/csrc/autograd/VariableTypeUtils.h>
@@ -81,9 +82,11 @@
 #include "grid_cluster/op_host/grid_cluster.h"
 #include "csr_is_nonzero/op_host/csr_is_nonzero.h"
 #include "csr_to_coo/op_host/csr_to_coo.h"
+
 #include "csr_to_simple/op_host/csr_to_simple.h"
 #include "csr_is_sorted/op_host/csr_is_sorted.h"
 #include "random_walk/op_host/random_walk.h"
+
 #include "segment_max_csr/op_host/segment_max_csr.h"
 #include "radius/op_host/radius.h"
 #include "graclus_cluster/op_host/graclus_cluster.h"
@@ -347,6 +350,19 @@ void RegisterKnn(py::module_& m)
           "Exact K-nearest-neighbor search on NPU");
 }
 #endif
+
+// Both architectures expose the same `random_walk` entry point; each supplies
+// its own Host implementation (phased 910B AscendC kernel on A2/A3, SIMT kernel
+// on 950). The A2/A3 kernel ignores `neighbors_sorted`, like the source
+// adapter it was ported from, but the signature is shared with arch35.
+void RegisterRandomWalk(py::module_& m)
+{
+    m.def("random_walk", &opsgnn::random_walk_npu,
+          py::arg("rowptr"), py::arg("col"), py::arg("start"), py::arg("walk_length"),
+          py::arg("p") = 1.0, py::arg("q") = 1.0, py::arg("return_edge_indices") = false,
+          py::arg("neighbors_sorted") = true,
+          "Random walk on a CSR graph (NPU)");
+}
 
 // arch22 and arch35 share one device kernel, so the CSR log-sum-exp is bound
 // identically on both architectures.
@@ -812,6 +828,7 @@ void BindArch22(py::module_& m)
     BindSubgraph(m);
     BindSampleAdj(m);
     RegisterFps(m);
+    RegisterRandomWalk(m);
 }
 
 #else
@@ -889,11 +906,7 @@ void BindArch35Gather(py::module_& m)
 
 void BindArch35NeighborSearch(py::module_& m)
 {
-    m.def("random_walk", &opsgnn::random_walk_npu,
-          py::arg("rowptr"), py::arg("col"), py::arg("start"), py::arg("walk_length"),
-          py::arg("p") = 1.0, py::arg("q") = 1.0, py::arg("return_edge_indices") = false,
-          py::arg("neighbors_sorted") = true,
-          "Random walk on a CSR graph (NPU)");
+    RegisterRandomWalk(m);
     m.def("radius", &opsgnn::radius_npu, py::arg("x"), py::arg("y"),
           py::arg("ptr_x") = py::none(), py::arg("ptr_y") = py::none(),
           py::arg("r"), py::arg("max_num_neighbors"),

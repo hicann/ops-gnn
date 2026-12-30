@@ -1955,40 +1955,45 @@ def random_walk(
 
 | Parameter | Type | I/O | Description |
 |-----------|------|-----|-------------|
-| row | Tensor | Input | COO source nodes, a 1D `torch.int64` NPU Tensor |
-| col | Tensor | Input | COO destination nodes, a 1D `torch.int64` NPU Tensor with the same length as `row` |
-| start | Tensor | Input | Walk starting nodes, a 1D `torch.int64` NPU Tensor |
+| row | Tensor | Input | COO source nodes, a 1D NPU Tensor that must be `torch.int64` (torch_cluster CUDA contract) |
+| col | Tensor | Input | COO destination nodes, a 1D NPU Tensor with the same dtype and length as `row` |
+| start | Tensor | Input | Walk starting nodes, a 1D NPU Tensor with the same index dtype as `row` |
 | walk_length | int | Input | Number of walk steps; must be non-negative |
-| p | float | Input | node2vec return parameter; must be finite and greater than zero |
-| q | float | Input | node2vec BFS/DFS parameter; must be finite and greater than zero |
+| p | float | Input | node2vec return parameter; must be finite and greater than zero, representable as float32, and its normalized weight must stay above the 1/2**32 sampler resolution |
+| q | float | Input | node2vec BFS/DFS parameter; must be finite and greater than zero, representable as float32, and its normalized weight must stay above the 1/2**32 sampler resolution |
 | coalesced | bool | Input | Sorts edges by `(row, col)` when True; when False, edges must already be grouped by source node |
 | num_nodes | Optional[int] | Input | Number of nodes; inferred from the maxima of `row`, `col`, and `start` when None |
 | return_edge_indices | bool | Input | Whether to return the edge position selected at each step |
 
 **Return Value:**
 
-Returns `node_seq`, a `torch.int64` Tensor with shape `[S, walk_length + 1]`.
+Returns `node_seq`, an index Tensor with shape `[S, walk_length + 1]` that keeps
+the input index dtype (`torch.int64`).
 When `return_edge_indices=True`, returns `(node_seq, edge_seq)`, where `edge_seq`
-is a `torch.int64` Tensor with shape `[S, walk_length]`. An isolated node remains
-unchanged and its corresponding `edge_seq` value is `-1`.
+is an index Tensor with shape `[S, walk_length]` and the same dtype. An isolated
+node remains unchanged and its corresponding `edge_seq` value is `-1`.
 
 **Description:**
 
 Runs uniform or node2vec-biased random walks from multiple starting nodes on a
-COO graph. The Python layer sorts the COO edges and builds CSR data on NPU. An
-Ascend 950 SIMT kernel performs uniform sampling when `p=1, q=1`; otherwise it
-uses rejection sampling with node2vec transition probabilities.
+COO graph. The Python layer sorts the COO edges and builds CSR data on NPU. On
+A2/A3 (arch22) the phased Ascend C kernel samples the walks and Ascend 950
+(arch35) a SIMT kernel; both follow the int64 index contract, so an int64 graph
+runs with int64 `rowptr`/`col` and returns int64 walks. The SIMT kernel
+performs uniform sampling when `p=1, q=1`; otherwise it uses rejection sampling
+with node2vec transition probabilities.
 
 **Implementation Architecture:**
 
 - **Python preprocessing**: argument validation, COO sorting, degree counting, and CSR `rowptr` construction
-- **Host layer**: obtains the current PyTorch NPU stream and Philox seed/offset, then calculates integer node2vec thresholds
-- **Kernel mode**: Ascend C SIMT, with one thread processing one walk
-- **Output path**: skips edge-sequence writes when `return_edge_indices=False`
+- **Host layer**: obtains the current PyTorch NPU stream and Philox seed/offset, then calculates integer node2vec thresholds; the index dtype is fixed to int64 (torch_cluster CUDA `data_ptr<int64_t>()`); to enable the int32 fast paths, the already range-checked indices are narrowed to int32 for the launch and the outputs are widened back to int64
+- **Kernel mode**: phased Ascend C kernel on A2/A3, Ascend C SIMT on Ascend 950, with one thread processing one walk
+- **Output path**: skips edge-sequence writes when `return_edge_indices=False` (arch22 and arch35 behave identically); only `node_seq` is returned
 
 **Notes:**
 
-- `row`, `col`, and `start` must be on the same NPU device, with `0 <= index < num_nodes`
+- `row`, `col`, and `start` must be on the same NPU device with the same index dtype, with `0 <= index < num_nodes`
+- Indices must be `torch.int64` on every target; int32 inputs raise `TypeError` in the Python layer
 - `coalesced=False` does not reorder edges; input edges must already be grouped by source node
 - With sorting enabled, edge indices refer to positions in the sorted COO/CSR representation
 - The total edge count and the degree of each node must not exceed `2^32-1`

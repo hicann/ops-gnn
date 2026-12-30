@@ -205,7 +205,7 @@ print(result.shape)  # torch.Size([4, 6, 64])
 | `gather_mm_scatter` | 按 `idx_c` 散射累加的 Gather 矩阵乘 | NPU（A2/A3，arch22） | [gather_mm_scatter — Gather 矩阵乘散射累加](docs/zh/api_reference.md#gather_mm_scatter--gather-矩阵乘散射累加) |
 | `disjoint_union_coo` | 多个 COO 按累积偏移合并（对齐 DGL `DisjointUnionCoo`） | NPU（A2/A3 arch22、950 arch35） | [disjoint_union_coo — 多个 COO 合并](docs/zh/api_reference.md) |
 | `fps` | 与 torch_cluster 对齐的最远点采样 | NPU（A2/A3 arch22、950 arch35） | [fps — 最远点采样](docs/zh/api_reference.md#fps--最远点采样) |
-| `random_walk` | COO 图上的均匀或 node2vec 偏置随机游走 | NPU | [random_walk — NPU 随机游走](docs/zh/api_reference.md#random_walk--npu-随机游走) |
+| `random_walk` | COO 图上的均匀或 node2vec 偏置随机游走 | NPU（A2/A3 arch22；950 arch35） | [random_walk — NPU 随机游走](docs/zh/api_reference.md#random_walk--npu-随机游走) |
 | `sample` | CSR 行上有放回邻居采样（对齐 torch_sparse.sample） | NPU（A2/A3 arch22、950 arch35） | [sample — CSR 邻居采样](docs/zh/api_reference.md#sample--csr-邻居采样对齐-torch_sparsesample) |
 | `subgraph` | CSR 图在节点子集上的诱导子图（按 `nodes` 重编号，返回可选原边号） | NPU（A2/A3 arch22、950 arch35） | [subgraph — CSR 诱导子图](docs/zh/api_reference.md#subgraph--csr-诱导子图) |
 | `k_hop_subgraph` | PyG k 跳子图遍历、边过滤与本地节点映射 | NPU（A2/A3，arch22） | [k_hop_subgraph — PyG k 跳子图](docs/zh/api_reference.md#k_hop_subgraph--pyg-k-跳子图) |

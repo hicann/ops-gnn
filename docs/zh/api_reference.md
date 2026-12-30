@@ -1849,39 +1849,42 @@ def random_walk(
 
 | 参数 | 类型 | 输入/输出 | 说明 |
 |------|------|-----------|------|
-| row | Tensor | 输入 | COO 源节点，一维 `torch.int64` NPU Tensor |
-| col | Tensor | 输入 | COO 目标节点，一维 `torch.int64` NPU Tensor，与 `row` 等长 |
-| start | Tensor | 输入 | 游走起点，一维 `torch.int64` NPU Tensor |
+| row | Tensor | 输入 | COO 源节点，一维 NPU Tensor，dtype 必须为 `torch.int64`（对齐 torch_cluster CUDA） |
+| col | Tensor | 输入 | COO 目标节点，一维 NPU Tensor，dtype 与 `row` 相同且等长 |
+| start | Tensor | 输入 | 游走起点，一维 NPU Tensor，索引 dtype 与 `row` 相同 |
 | walk_length | int | 输入 | 游走步数，必须大于等于 0 |
-| p | float | 输入 | node2vec 返回参数，必须有限且大于 0 |
-| q | float | 输入 | node2vec BFS/DFS 参数，必须有限且大于 0 |
+| p | float | 输入 | node2vec 返回参数，必须有限且大于 0；转 float32 后须可表示，且归一化权重不低于 1/2^32 采样分辨率 |
+| q | float | 输入 | node2vec BFS/DFS 参数，必须有限且大于 0；转 float32 后须可表示，且归一化权重不低于 1/2^32 采样分辨率 |
 | coalesced | bool | 输入 | 为 True 时按 `(row, col)` 排序；为 False 时输入边须已按源节点分组 |
 | num_nodes | Optional[int] | 输入 | 节点数；为 None 时由 `row`、`col`、`start` 的最大值推导 |
 | return_edge_indices | bool | 输入 | 是否同时返回每一步的边位置 |
 
 **返回值说明：**
 
-返回 `node_seq`，其 dtype 为 `torch.int64`，shape 为 `[S, walk_length + 1]`。
-当 `return_edge_indices=True` 时返回 `(node_seq, edge_seq)`，其中 `edge_seq` 的
-dtype 为 `torch.int64`，shape 为 `[S, walk_length]`。孤立节点保持当前节点，
-对应的 `edge_seq` 值为 `-1`。
+返回 `node_seq`，其 dtype 与输入索引 dtype 相同（`torch.int64`），
+shape 为 `[S, walk_length + 1]`。当 `return_edge_indices=True` 时返回
+`(node_seq, edge_seq)`，其中 `edge_seq` 的 dtype 与输入索引 dtype 相同，shape 为
+`[S, walk_length]`。孤立节点保持当前节点，对应的 `edge_seq` 值为 `-1`。
 
 **功能说明：**
 
 从 COO 图上的多个起点执行均匀或 node2vec 偏置随机游走。Python 层在 NPU 上完成
-COO 排序和 CSR 构造；Ascend 950 SIMT kernel 负责采样。当 `p=1, q=1` 时使用均匀
-采样路径，否则按照 node2vec 转移概率执行拒绝采样。
+COO 排序和 CSR 构造。A2/A3（arch22）由分阶段 Ascend C kernel 负责采样，
+Ascend 950（arch35）由 SIMT kernel 负责采样；两个目标的索引契约均为 int64，
+当 `p=1, q=1` 时使用均匀采样路径，
+否则按照 node2vec 转移概率执行拒绝采样。
 
 **实现架构：**
 
 - **Python 预处理**：参数校验、COO 排序、degree 统计及 CSR `rowptr` 构造
-- **Host 层**：获取当前 PyTorch NPU stream 和 Philox seed/offset，计算 node2vec 整数门限
-- **Kernel 模式**：Ascend C SIMT，每个线程负责一条 walk
-- **输出路径**：`return_edge_indices=False` 时不写边序列
+- **Host 层**：获取当前 PyTorch NPU stream 和 Philox seed/offset，计算 node2vec 整数门限；索引 dtype 固定为 int64（对齐 torch_cluster CUDA `data_ptr<int64_t>()`）；为启用 int32 快速路径，启动前会把已校验范围的索引收窄到 int32，输出再加宽回 int64
+- **Kernel 模式**：A2/A3 为分阶段 Ascend C kernel，Ascend 950 为 Ascend C SIMT，每个线程负责一条 walk
+- **输出路径**：`return_edge_indices=False` 时按标志跳过边序列写入（arch22 与 arch35 行为一致），仅返回 `node_seq`
 
 **注意事项：**
 
-- `row`、`col`、`start` 必须位于同一 NPU 设备，节点编号满足 `0 <= index < num_nodes`
+- `row`、`col`、`start` 必须位于同一 NPU 设备且索引 dtype 相同，节点编号满足 `0 <= index < num_nodes`
+- 索引 dtype 仅支持 `torch.int64`；int32 输入在 Python 入口抛出 `TypeError`
 - `coalesced=False` 不会重新排列输入，边必须已经按源节点分组
 - 排序开启时，edge index 对应排序后的 COO/CSR 位置
 - 总边数及单节点出度不超过 `2^32-1`

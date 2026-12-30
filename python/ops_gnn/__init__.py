@@ -132,6 +132,7 @@ if _pybind.npu_arch == 'dav-2201':
     from .spadd import spadd
     from .spspmm import spspmm
     from .nearest import nearest
+    from .random_walk import random_walk
     from .update_grad_minmax import update_grad_minmax
     from .backward_segment_cmp import backward_segment_cmp
     __all__ = [
@@ -193,6 +194,7 @@ if _pybind.npu_arch == 'dav-2201':
         'subgraph',
         'sample_adj',
         'nearest',
+        'random_walk',
         'update_grad_minmax',
         'backward_segment_cmp',
         'segment_csr', 'segment_sum_csr', 'segment_add_csr',

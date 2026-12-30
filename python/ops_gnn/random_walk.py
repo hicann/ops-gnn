@@ -27,12 +27,17 @@ from . import _pybind
 _COALESCED_CSR_CACHE = None
 _MAX_EXACT_FLOAT32_INTEGER = 1 << 24
 
+# torch_cluster CUDA random_walk reads rowptr/col/start through
+# data_ptr<int64_t>(), so the aligned contract is int64 only on every target.
+_INDEX_DTYPES = (torch.int64,)
 
-def _check_long_vector(name: str, value: Tensor) -> None:
+
+def _check_index_vector(name: str, value: Tensor) -> None:
     if not isinstance(value, Tensor):
         raise TypeError(f"{name} must be a torch.Tensor")
-    if value.dtype != torch.int64:
-        raise TypeError(f"{name} must have dtype torch.int64")
+    if value.dtype not in _INDEX_DTYPES:
+        allowed = " or ".join(str(dtype) for dtype in _INDEX_DTYPES)
+        raise TypeError(f"{name} must have dtype {allowed}")
     if value.dim() != 1:
         raise ValueError(f"{name} must be one-dimensional")
 
@@ -58,35 +63,47 @@ def _resolve_num_nodes(bounds: dict, num_nodes: Optional[int]) -> int:
     return max(pair[1] for pair in bounds.values()) + 1
 
 
-def _validate_inputs(
-    row: Tensor, col: Tensor, start: Tensor, walk_length: int, num_nodes: Optional[int]
-) -> int:
-    for name, tensor in (("row", row), ("col", col), ("start", start)):
-        _check_long_vector(name, tensor)
-    if row.numel() != col.numel():
-        raise ValueError("row and col must contain the same number of edges")
-    if row.device != col.device or row.device != start.device:
-        raise ValueError("row, col and start must be on the same device")
-    if not isinstance(walk_length, int) or isinstance(walk_length, bool):
-        raise TypeError("walk_length must be an int")
-    if walk_length < 0:
-        raise ValueError("walk_length must be non-negative")
+def _validate_non_negative_int(name: str, value: int, allow_none: bool = False) -> None:
+    if allow_none and value is None:
+        return
+    if not isinstance(value, int) or isinstance(value, bool):
+        suffix = " or None" if allow_none else ""
+        raise TypeError(f"{name} must be an int{suffix}")
+    if value < 0:
+        raise ValueError(f"{name} must be non-negative")
 
-    if num_nodes is not None:
-        if not isinstance(num_nodes, int) or isinstance(num_nodes, bool):
-            raise TypeError("num_nodes must be an int or None")
-        if num_nodes < 0:
-            raise ValueError("num_nodes must be non-negative")
 
-    bounds = _collect_input_bounds(row, col, start)
-    resolved_nodes = _resolve_num_nodes(bounds, num_nodes)
+def _validate_bounds(
+    row: Tensor, start: Tensor, bounds: dict, resolved_nodes: int
+) -> None:
     if row.numel() > 0:
         if bounds["row"][0] < 0 or bounds["col"][0] < 0:
             raise ValueError("row and col entries must be non-negative")
         if bounds["row"][1] >= resolved_nodes or bounds["col"][1] >= resolved_nodes:
             raise ValueError("row and col entries must be smaller than num_nodes")
-    if start.numel() > 0 and (bounds["start"][0] < 0 or bounds["start"][1] >= resolved_nodes):
-        raise ValueError("start entries must satisfy 0 <= start[i] < num_nodes")
+    if start.numel() > 0:
+        start_min, start_max = bounds["start"]
+        if start_min < 0 or start_max >= resolved_nodes:
+            raise ValueError("start entries must satisfy 0 <= start[i] < num_nodes")
+
+
+def _validate_inputs(
+    row: Tensor, col: Tensor, start: Tensor, walk_length: int, num_nodes: Optional[int]
+) -> int:
+    for name, tensor in (("row", row), ("col", col), ("start", start)):
+        _check_index_vector(name, tensor)
+    if row.dtype != col.dtype or row.dtype != start.dtype:
+        raise TypeError("row, col and start must have the same index dtype")
+    if row.numel() != col.numel():
+        raise ValueError("row and col must contain the same number of edges")
+    if row.device != col.device or row.device != start.device:
+        raise ValueError("row, col and start must be on the same device")
+    _validate_non_negative_int("walk_length", walk_length)
+    _validate_non_negative_int("num_nodes", num_nodes, allow_none=True)
+
+    bounds = _collect_input_bounds(row, col, start)
+    resolved_nodes = _resolve_num_nodes(bounds, num_nodes)
+    _validate_bounds(row, start, bounds, resolved_nodes)
     return resolved_nodes
 
 
@@ -102,6 +119,8 @@ def _sort_coo(row: Tensor, col: Tensor, num_nodes: int) -> Tuple[Tensor, Tensor]
         permutation = torch.argsort(row.to(torch.float32), stable=True)
     else:
         # Preserve exact ordering for unusually large node identifiers.
+        # The public dtype contract is int64 only, so the composite key needs
+        # no dtype promotion.
         permutation = torch.argsort(row * num_nodes + col)
     return row[permutation], col[permutation]
 
@@ -132,6 +151,8 @@ def _build_csr(row: Tensor, col: Tensor, num_nodes: int, coalesced: bool) -> Tup
     degree = row_work.new_zeros(num_nodes)
     if row_work.numel() > 0:
         edge_count = torch.ones(row_work.shape, dtype=row_work.dtype, device=row_work.device)
+        # aten's scatter_* requires an int64 index on every backend; under the
+        # public contract the validated index dtype is already int64.
         degree.scatter_add_(0, row_work, edge_count)
     rowptr = row_work.new_zeros(num_nodes + 1)
     torch.cumsum(degree, 0, out=rowptr[1:])

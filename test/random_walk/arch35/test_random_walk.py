@@ -188,6 +188,23 @@ def test_sub_resolution_bias_is_rejected_on_npu(_select_npu_device, p, q):
         ops_gnn.random_walk(row, col, start, 2, p=p, q=q)
 
 
+@pytest.mark.parametrize("name", ["row", "col", "start"])
+def test_int32_indices_are_rejected_on_arch35(_select_npu_device, name):
+    """Both targets address the CSR with int64 pointers only.
+
+    A2/A3 and arch35 both reject int32 up front in the Python gate rather than
+    let the kernel read the buffer through mismatched pointers.
+    """
+    tensors = {
+        "row": torch.tensor([0, 1], dtype=torch.int64, device="npu"),
+        "col": torch.tensor([1, 0], dtype=torch.int64, device="npu"),
+        "start": torch.tensor([0], dtype=torch.int64, device="npu"),
+    }
+    tensors[name] = tensors[name].to(torch.int32)
+    with pytest.raises(TypeError, match=f"{name} must have dtype torch.int64"):
+        ops_gnn.random_walk(tensors["row"], tensors["col"], tensors["start"], 2)
+
+
 
 
 @pytest.fixture(scope="module")
