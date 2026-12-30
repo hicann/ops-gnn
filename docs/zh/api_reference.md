@@ -3885,7 +3885,7 @@ def fps(
 
 | 参数 | 类型 | 说明 |
 | --- | --- | --- |
-| `src` | `float16`/`float32` Tensor `[N, *]` | 点特征；在 NPU 上执行，内部展平为 `[N, F]`。 |
+| `src` | `float16`/`float32`/`float64` Tensor `[N, *]` | 点特征；在 NPU 上执行，内部展平为 `[N, F]`。 |
 | `batch` | 可选 `int64` Tensor `[N]` | batch 归属，默认单 batch。使用 `batch` 分段时，编号须按非递减顺序排列，同一 batch 的点连续。 |
 | `ratio` | 可选 float 或浮点 Tensor | 范围 `(0, 1]`；可为标量或每个 batch 一个值，默认 `0.5`。 |
 | `random_start` | bool | `False` 时每段从局部下标 0 开始；`True` 时与 torch_cluster 1.6.3 CPU 一致，使用进程全局 `libc rand() % degree`。 |
@@ -3895,12 +3895,12 @@ def fps(
 
 #### 约束说明
 
-- `src` 必须位于 NPU，支持 `float16` 和 `float32`。
+- `src` 必须位于 NPU，支持 `float16`、`float32` 和 `float64`（对齐 torch_cluster CUDA `FLOATING_TYPES_AND(Half)`）。
 - `ratio` 中每个值必须满足 `0 < ratio <= 1`。
 - `ptr` 必须单调非降，首项为 0，末项为 `N`。
 - 空输入返回 NPU 上的空 `int64` Tensor。
 - 距离和平局按真实 torch_cluster CPU 表达式 `(x - x[idx]).pow_(2).sum(1)` 与 `argmax` 首索引语义；相同最大距离选择最低绝对 index。
-- `float16` 减法与平方保留 fp16 舍入，CPU `sum` 使用 fp32 中间累加并将距离结果舍回 fp16；最小距离状态保持 fp16。
+- `float16`/`float64` 输入在 NPU 上走精确 double 路径，和 double 参考的最远点序列一致（平局取最小下标）；`float32` 输入走 float32 向量内核路径。
 - `random_start=True` 消费进程全局 libc RNG；`torch.manual_seed` 不控制它。精确对拍需在 CPU/NPU 调用前分别重置相同的 `libc srand`，多 batch CPU 对拍固定单线程。
 
 #### 实现说明

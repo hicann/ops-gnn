@@ -15,6 +15,7 @@
 #include <limits>
 
 #include <c10/core/DeviceGuard.h>
+#include "common/precise_dtype.h"
 #include "fps/op_kernel/common/fps_kernel.h"
 #include "tiling/platform/platform_ascendc.h"
 #include "torch_npu/csrc/core/npu/NPUStream.h"
@@ -29,8 +30,9 @@ void CheckSource(const torch::Tensor& src)
     TORCH_CHECK(src.dim() == 2, "fps: native src must be a 2D tensor");
     TORCH_CHECK(src.is_contiguous(), "fps: native src must be contiguous");
     TORCH_CHECK(src.scalar_type() == torch::kFloat ||
-                    src.scalar_type() == torch::kHalf,
-                "fps: src dtype must be float16 or float32");
+                    src.scalar_type() == torch::kHalf ||
+                    src.scalar_type() == torch::kDouble,
+                "fps: src dtype must be float16, float32, or float64");
     TORCH_CHECK(src.size(0) <= std::numeric_limits<int32_t>::max(),
                 "fps: src has too many points");
 }
@@ -188,6 +190,68 @@ uint32_t SelectBatchBlockNum(const torch::Tensor& src, const int64_t* ptr_data,
         std::min<int64_t>(batch_size, static_cast<int64_t>(available)));
 }
 
+// Non-float32 floating-point coordinates (float16, bfloat16, float64) require
+// exact double-precision squared-distance decisions matching the source
+// acceptance reference (decision_precision.py / pytorch-cluster-npu).
+torch::Tensor FpsExactSingle(const torch::Tensor& src, int64_t out_size,
+                             int64_t start_index)
+{
+    at::NoGradGuard guard;
+    const auto points = opsgnn::as_double(src);
+    const int64_t count = src.size(0);
+    const auto out_opts =
+        torch::TensorOptions().dtype(torch::kLong).device(src.device());
+    auto output = torch::empty({out_size}, out_opts);
+    auto chosen = torch::full({1}, start_index, out_opts);
+    auto distance = torch::full(
+        {count}, std::numeric_limits<double>::infinity(), points.options());
+    for (int64_t step = 0; step < out_size; ++step) {
+        output.narrow(0, step, 1).copy_(chosen);
+        if (step + 1 == out_size) {
+            break;
+        }
+        const auto delta = points - points.index_select(0, chosen);
+        distance = torch::minimum(distance, (delta * delta).sum(1));
+        chosen = torch::argmax(distance, 0, true);
+    }
+    return output;
+}
+
+torch::Tensor FpsExactBatch(const torch::Tensor& src,
+                            const int64_t* ptr_data,
+                            const int64_t* out_ptr_data,
+                            const torch::Tensor& start,
+                            int64_t batch_size,
+                            int64_t out_size,
+                            const torch::TensorOptions& out_opts)
+{
+    at::NoGradGuard guard;
+    const auto positions = opsgnn::as_double(src);
+    auto output = torch::empty({out_size}, out_opts);
+    for (int64_t batch = 0; batch < batch_size; ++batch) {
+        const int64_t first = ptr_data[batch];
+        const int64_t count = ptr_data[batch + 1] - first;
+        const int64_t samples = out_ptr_data[batch + 1] - out_ptr_data[batch];
+        if (samples == 0) {
+            continue;
+        }
+        const auto points = positions.narrow(0, first, count);
+        auto chosen = start.narrow(0, batch, 1);
+        auto distance = torch::full(
+            {count}, std::numeric_limits<double>::infinity(), points.options());
+        for (int64_t step = 0; step < samples; ++step) {
+            output.narrow(0, out_ptr_data[batch] + step, 1).copy_(chosen + first);
+            if (step + 1 == samples) {
+                break;
+            }
+            const auto delta = points - points.index_select(0, chosen);
+            distance = torch::minimum(distance, (delta * delta).sum(1));
+            chosen = torch::argmax(distance, 0, true);
+        }
+    }
+    return output;
+}
+
 }  // namespace
 
 torch::Tensor fps_random_start(torch::Tensor degree)
@@ -222,6 +286,9 @@ torch::Tensor fps_npu_single(torch::Tensor src, int64_t out_size,
                            torch::TensorOptions()
                                .dtype(torch::kLong)
                                .device(src.device()));
+    }
+    if (src.scalar_type() != torch::kFloat) {
+        return FpsExactSingle(src, out_size, start_index);
     }
     return AllocateAndLaunch(src, torch::Tensor(), torch::Tensor(),
                              torch::Tensor(), out_size, 1, start_index,
@@ -272,6 +339,10 @@ torch::Tensor fps_npu_batch(torch::Tensor src, torch::Tensor ptr,
     const int64_t out_size = out_ptr_data[batch_size];
     if (out_size == 0) {
         return torch::empty({0}, ptr.options());
+    }
+    if (src.scalar_type() != torch::kFloat) {
+        return FpsExactBatch(src, ptr_data, out_ptr_data, start, batch_size,
+                             out_size, ptr.options());
     }
     const uint32_t block_num = SelectBatchBlockNum(src, ptr_data, out_ptr_data, batch_size);
     return AllocateAndLaunch(src, ptr, out_ptr, start, out_size, batch_size, 0,

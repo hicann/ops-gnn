@@ -4245,7 +4245,7 @@ def fps(
 
 | Parameter | Type | Description |
 | --- | --- | --- |
-| `src` | `float16`/`float32` Tensor `[N, *]` | Point features; execution occurs on the NPU, with an internal flattening to `[N, F]`. |
+| `src` | `float16`/`float32`/`float64` Tensor `[N, *]` | Point features; execution occurs on the NPU, with an internal flattening to `[N, F]`. |
 | `batch` | Optional `int64` Tensor `[N]` | Batch assignment. Defaults to one batch. When used for segmentation, batch IDs must be in nondecreasing order, with points in each batch contiguous. |
 | `ratio` | Optional float or floating-point Tensor | Range `(0, 1]`; either a scalar or one value per batch. Defaults to `0.5`. |
 | `random_start` | bool | With `False`, each segment starts at local index 0. With `True`, it matches `torch_cluster` 1.6.3 CPU and uses the process-global `libc rand() % degree`. |
@@ -4255,12 +4255,12 @@ def fps(
 
 #### Constraints
 
-- `src` must reside on the NPU; `float16` and `float32` are supported.
+- `src` must reside on the NPU; `float16`, `float32` and `float64` are supported (torch_cluster CUDA `FLOATING_TYPES_AND(Half)`).
 - Every value in `ratio` must satisfy `0 < ratio <= 1`.
 - `ptr` must be nondecreasing, start with 0, and end with `N`.
 - An empty input returns an empty `int64` Tensor on the NPU.
 - Distances and ties follow the actual `torch_cluster` CPU expression `(x - x[idx]).pow_(2).sum(1)` and first-index `argmax` semantics: equal maximum distances select the lowest absolute index.
-- `float16` subtraction and squaring preserve fp16 rounding. CPU `sum` accumulates internally in fp32 and rounds the resulting distance back to fp16; the minimum-distance state remains fp16.
+- `float16`/`float64` inputs take the exact double-precision path on the NPU and reproduce the double-precision reference sequence (ties break to the smallest index); `float32` inputs use the float32 vector kernel path.
 - `random_start=True` consumes the process-global libc RNG, which `torch.manual_seed` does not control. Exact CPU/NPU comparisons must reset the same `libc srand` value separately before each call. Multi-batch CPU comparisons use a fixed single thread.
 
 #### Implementation

@@ -78,7 +78,8 @@ def _sample_counts(degree: Tensor, ratio: Tensor) -> Tensor:
     # Keep degree in float32 even when src/ratio are float16. A float64 Tensor
     # ratio retains its dtype through PyTorch type promotion, as upstream does.
     degree_cpu = degree.to(device="cpu", dtype=torch.long)
-    product = degree_cpu.to(torch.float32) * ratio.to(device="cpu")
+    deg_dtype = torch.float64 if ratio.dtype == torch.float64 else torch.float32
+    product = degree_cpu.to(deg_dtype) * ratio.to(device="cpu")
     counts = torch.ceil(product).to(torch.long)
     counts = torch.where(degree_cpu > 0, counts.clamp_min(1), torch.zeros_like(counts))
     return counts.to(device=degree.device)
@@ -88,10 +89,15 @@ def _single_sample_count(num_points: int, ratio: float, src_dtype: torch.dtype) 
     # The low-overhead pybind entry still needs the same two rounding stages
     # as the batch entry: scalar -> src dtype, then float32 multiplication.
     value = _validate_scalar_ratio(ratio)
-    if src_dtype == torch.float16 and _HALF_SCALAR_VIA_FLOAT32:
-        value = unpack("f", pack("f", value))[0]
-    format_code = "e" if src_dtype == torch.float16 else "f"
-    stored_ratio = unpack(format_code, pack(format_code, value))[0]
+    if src_dtype == torch.float64:
+        return max(1, ceil(float(num_points) * value))
+    if src_dtype == torch.bfloat16:
+        stored_ratio = float(torch.scalar_tensor(value, dtype=torch.bfloat16, device="cpu").item())
+    else:
+        if src_dtype == torch.float16 and _HALF_SCALAR_VIA_FLOAT32:
+            value = unpack("f", pack("f", value))[0]
+        format_code = "e" if src_dtype == torch.float16 else "f"
+        stored_ratio = unpack(format_code, pack(format_code, value))[0]
     degree = unpack("f", pack("f", num_points))[0]
     product = unpack("f", pack("f", degree * stored_ratio))[0]
     return max(1, ceil(product))
@@ -165,8 +171,8 @@ def _sample_metadata(src: Tensor, ptr_tensor: Tensor, ratio_tensor: Tensor,
 def _fps_eager(src: Tensor, request: _EagerRequest) -> Tensor:
     if src.dim() < 1:
         raise ValueError("fps: src must have at least one dimension")
-    if src.dtype not in (torch.float16, torch.float32):
-        raise TypeError("fps: src dtype must be float16 or float32")
+    if src.dtype not in (torch.float16, torch.float32, torch.float64):
+        raise TypeError("fps: src dtype must be float16, float32, or float64")
     if src.device.type != "npu":
         raise ValueError("fps: src must be an NPU tensor")
     if src.numel() == 0:
@@ -194,11 +200,12 @@ def _fps_eager(src: Tensor, request: _EagerRequest) -> Tensor:
 
 
 def _script_ratio(src: Tensor, ratio: Optional[Union[Tensor, float]]) -> Tensor:
+    ratio_dtype = src.dtype
     if ratio is None:
-        r = torch.scalar_tensor(0.5, dtype=src.dtype, device="cpu")
+        r = torch.scalar_tensor(0.5, dtype=ratio_dtype, device="cpu")
     elif isinstance(ratio, float):
         _validate_scalar_ratio(ratio)
-        r = torch.scalar_tensor(ratio, dtype=src.dtype, device="cpu")
+        r = torch.scalar_tensor(ratio, dtype=ratio_dtype, device="cpu")
     else:
         r = ratio.to(device="cpu")
     if r.dim() > 1 or r.numel() == 0:
@@ -265,8 +272,10 @@ def fps(
     if torch.jit.is_scripting():
         if src.dim() < 1:
             raise ValueError("fps: src must have at least one dimension")
-        if src.dtype != torch.float16 and src.dtype != torch.float32:
-            raise TypeError("fps: src dtype must be float16 or float32")
+        is_low_prec = src.dtype == torch.float16
+        is_high_prec = src.dtype == torch.float32 or src.dtype == torch.float64
+        if not is_low_prec and not is_high_prec:
+            raise TypeError("fps: src dtype must be float16, float32, or float64")
         if src.numel() == 0:
             return torch.empty(0, dtype=torch.long, device=src.device)
         if src.size(0) > 2147483647:
