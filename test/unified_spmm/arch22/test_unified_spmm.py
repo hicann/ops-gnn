@@ -647,6 +647,16 @@ def test_small_mean_keeps_dtype_and_gradients(host_reduce_messages):
     )
 
 
+def test_copy_rhs_reference_accepts_keyword_edge_features():
+    ptr = torch.tensor([0, 2, 2, 3])
+    idx = torch.tensor([1, 0, 1])
+    edge = torch.tensor([[2.0], [5.0], [3.0]])
+    expected = torch.tensor([[7.0], [0.0], [3.0]])
+    for x, rhs in ((None, edge), (edge, None)):
+        result = unified_spmm_reference(ptr, idx, x, op="copy_rhs", rhs=rhs)
+        assert torch.equal(result, expected)
+
+
 def test_sum_and_float32_mean_keep_existing_results(host_reduce_messages):
     messages = torch.tensor([[1.0], [2.0], [3.0]], dtype=torch.float32)
     ptr = torch.tensor([0, 2, 3])

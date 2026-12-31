@@ -23,7 +23,7 @@ def _align_operands(lhs, rhs):
 
 def _message_values(indices, x, op, rhs):
     if op == "copy_rhs":
-        return x
+        return rhs if rhs is not None else x
     gathered = x[indices.long()]
     if op == "copy_lhs":
         return gathered
