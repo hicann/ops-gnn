@@ -65,6 +65,10 @@ def _validate_args(parser, args):
         parser.error("n must be positive")
     if args.e < 0:
         parser.error("e must be >= 0")
+    if not 0 <= args.seed < 2**32:
+        parser.error("seed must be in [0, 2**32)")
+    if args.e >= 2**31 or args.num_neighbors >= 2**31:
+        parser.error("e and num-neighbors must be less than 2**31")
     if args.warmup < 0 or args.iter <= 0:
         parser.error("warmup must be >= 0 and iter > 0")
     for name in args.dtype:
@@ -72,6 +76,8 @@ def _validate_args(parser, args):
             parser.error(f"unsupported dtype: {name}")
     if any(q <= 0 or q > args.n for q in args.n_q):
         parser.error("each q must be in (0, n]")
+    if args.n + max(args.n_q) >= 2**31:
+        parser.error("n + q must be less than 2**31")
 
 
 def _write_output(path, rows):
