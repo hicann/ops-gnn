@@ -421,3 +421,15 @@ def test_bad_inputs(npu_api):
               data=torch.tensor([0], dtype=torch.int64).npu())
     with pytest.raises(ValueError, match="num_cols"):
         _call(npu_api, row.npu(), col.npu(), x=x.npu())
+
+
+@pytest.mark.parametrize("num_cols", [True, 1.0])
+def test_out_does_not_bypass_destination_count_type(npu_api, num_cols):
+    ids = torch.tensor([0])
+    x = torch.ones(1, 1)
+    out = torch.zeros_like(x)
+    with pytest.raises(ValueError, match="num_cols"):
+        npu_api.spmm_coo(ids, ids, x, num_cols=num_cols, out=out, op="copy_lhs")
+    assert out.item() == 0
+    assert npu_api.spmm_coo(ids, ids, x, out=out, op="copy_lhs") is out
+    assert out.item() == 1

@@ -150,14 +150,14 @@ def _operand(value: Optional[torch.Tensor],
 
 def _resolve_num_cols(num_cols: Optional[int],
                       out: Optional[torch.Tensor]) -> int:
-    if out is not None:
-        if num_cols is not None and num_cols != out.shape[0]:
-            raise ValueError("num_cols and out.size(0) disagree")
-        return int(out.shape[0])
     if num_cols is None:
-        raise ValueError("num_cols is required when out is omitted")
+        if out is None:
+            raise ValueError("num_cols is required when out is omitted")
+        return int(out.shape[0])
     if isinstance(num_cols, bool) or not isinstance(num_cols, int) or num_cols < 0:
         raise ValueError("num_cols must be a nonnegative integer")
+    if out is not None and num_cols != out.shape[0]:
+        raise ValueError("num_cols and out.size(0) disagree")
     return int(num_cols)
 
 
