@@ -11,6 +11,8 @@
 #include "radius.h"
 #include <acl/acl_base.h>
 #include <algorithm>
+#include <cctype>
+#include <cerrno>
 #include <cmath>
 #include <cstdlib>
 #include <cstdint>
@@ -342,9 +344,13 @@ GridHostData BuildGridDevice(const torch::Tensor& x_dev,
 // limit behind.
 int32_t NumThreadsCap() {
     const char* env = std::getenv("RADIUS_NUM_THREADS");
-    if (env != nullptr) {
-        int32_t v = std::atoi(env);
-        if (v >= 1 && v <= 256) return v;
+    if (env != nullptr && env[0] != '\0' && std::isdigit(static_cast<unsigned char>(env[0]))) {
+        errno = 0;
+        char* end = nullptr;
+        long v = std::strtol(env, &end, 10);
+        if (errno == 0 && end != env && *end == '\0' && v >= 1 && v <= 256) {
+            return static_cast<int32_t>(v);
+        }
     }
     return 32;  // == measured cgroup quota (32 cores)
 }
