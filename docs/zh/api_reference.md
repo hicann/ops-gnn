@@ -4760,3 +4760,21 @@ basis, index = spline_basis(pseudo, kernel_size, opened, 1)
 支持 A2/A3（arch22）与 950（arch35）。设计见
 `experimental/spline_basis/docs/zh/spline_basis_design.md`，测试位于
 `test/experimental/spline_basis/`。
+
+### spline_basis_backward — 样条基函数反向
+
+```python
+from ops_gnn.experimental import spline_basis_backward
+
+grad_pseudo = spline_basis_backward(grad_basis, pseudo, kernel_size, opened, degree)
+```
+
+- `grad_basis`：`(E, S)`，dtype/设备与 `pseudo` 一致。
+- 其余参数同 `spline_basis`。
+- 返回 `grad_pseudo`：`(E, D)`，dtype 随 `pseudo`。
+
+```python
+grad_pseudo = spline_basis_backward(basis.grad, pseudo, kernel_size, opened, 1)
+```
+
+测试位于 `test/experimental/spline_basis_backward/`。

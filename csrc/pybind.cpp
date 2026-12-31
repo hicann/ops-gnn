@@ -104,6 +104,9 @@
 #if defined(OPSGNN_WITH_EXPERIMENTAL) && defined(OPSGNN_EXPERIMENTAL_HAS_SPLINE_BASIS)
 #include "experimental/spline_basis/op_host/spline_basis.h"
 #endif
+#if defined(OPSGNN_WITH_EXPERIMENTAL) && defined(OPSGNN_EXPERIMENTAL_HAS_SPLINE_BASIS_BACKWARD)
+#include "experimental/spline_basis_backward/op_host/spline_basis_backward.h"
+#endif
 
 namespace py = pybind11;
 
@@ -1002,6 +1005,11 @@ void BindSplineExperimental(py::module_& m)
     exp.def("spline_basis", &opsgnn::SplineBasis, py::arg("pseudo"), py::arg("kernel_size"),
             py::arg("opened"), py::arg("degree"),
             "Spline basis and weight index of pseudo[E, D] (NPU)");
+#endif
+#ifdef OPSGNN_EXPERIMENTAL_HAS_SPLINE_BASIS_BACKWARD
+    exp.def("spline_basis_backward", &opsgnn::SplineBasisBackward, py::arg("grad_basis"),
+            py::arg("pseudo"), py::arg("kernel_size"), py::arg("opened"), py::arg("degree"),
+            "Gradient of spline basis with respect to pseudo (NPU)");
 #endif
 #else
     (void)m;

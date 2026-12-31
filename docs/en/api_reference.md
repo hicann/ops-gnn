@@ -5247,3 +5247,17 @@ basis, index = spline_basis(pseudo, kernel_size, opened, 1)
 Supported on A2/A3 (arch22) and 950 (arch35). Design notes:
 `experimental/spline_basis/docs/en/spline_basis_design_en.md`; tests:
 `test/experimental/spline_basis/`.
+
+### spline_basis_backward — Spline basis gradient
+
+```python
+from ops_gnn.experimental import spline_basis_backward
+
+grad_pseudo = spline_basis_backward(grad_basis, pseudo, kernel_size, opened, degree)
+```
+
+- `grad_basis`: `(E, S)` with the dtype and device of `pseudo`.
+- Other arguments as in `spline_basis`.
+- Returns `grad_pseudo` `(E, D)` with the dtype of `pseudo`.
+
+Tests: `test/experimental/spline_basis_backward/`.

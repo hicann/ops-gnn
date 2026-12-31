@@ -280,6 +280,7 @@ OFF builds do not install `ops_gnn.experimental`.
 | Operator | Purpose | Devices | API |
 |---|---|---|---|
 | `spline_basis` | PyG spline basis and weight index | NPU (A2/A3 arch22; 950 arch35) | [spline_basis](docs/en/api_reference.md#spline_basis--spline-basis-and-weight-index) |
+| `spline_basis_backward` | Gradient of the spline basis with respect to pseudo | NPU (A2/A3 arch22; 950 arch35) | [spline_basis_backward](docs/en/api_reference.md#spline_basis_backward--spline-basis-gradient) |
 
 See [Adding Experimental Operators](docs/en/development_guide.md#adding-experimental-operators).
 

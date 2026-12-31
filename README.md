@@ -278,6 +278,7 @@ experimental 算子使用 `experimental/<op>/` 独立目录，与正式算子共
 | 算子 | 说明 | 支持设备 | API |
 |---|---|---|---|
 | `spline_basis` | PyG 样条基函数与权重行号 | NPU（A2/A3 arch22；950 arch35） | [spline_basis](docs/zh/api_reference.md#spline_basis--样条基函数与权重行号) |
+| `spline_basis_backward` | 样条基函数对 pseudo 的梯度 | NPU（A2/A3 arch22；950 arch35） | [spline_basis_backward](docs/zh/api_reference.md#spline_basis_backward--样条基函数反向) |
 
 新增方式见
 [开发指导：新增 experimental 算子](docs/zh/development_guide.md#七新增-experimental-算子)。

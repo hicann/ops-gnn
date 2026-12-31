@@ -15,3 +15,11 @@ except ModuleNotFoundError as exc:
         raise
 else:
     __all__.append("spline_basis")
+
+try:
+    from .spline_basis_backward import spline_basis_backward
+except ModuleNotFoundError as exc:
+    if exc.name != __name__ + ".spline_basis_backward":
+        raise
+else:
+    __all__.append("spline_basis_backward")
